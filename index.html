@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Driverless mine truck</title>
+<meta name="claude:search" content="A 3D driverless mining simulator that runs on a phone. It includes a sensor engineering tab with LiDAR choice, mounting height, blind-ring calculator, wiring and live signal tags. An unmanned haul truck carries ore from shovel to crusher in an imaginary red open-pit mine, among moving traffic, falling rocks, dust and noisy GPS. Also: autonomous haulage simulation, sensor fusion demo.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@600;700&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#2a120d;--panel:#34170f;--line:#5c3226;--ink:#fff4ec;--dim:#e2b9a6;--lidar:#3fe3e6;--sonar:#d9b3ff;--gps:#ff7fb0;--truck:#ffc52e;--head:"Barlow Semi Condensed","Arial Narrow",sans-serif}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;overflow:hidden}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,system-ui,sans-serif;display:grid;grid-template-rows:minmax(0,53fr) minmax(0,47fr)}
+button{font:600 15px/1.1 Barlow,system-ui,sans-serif;color:var(--ink);background:#4a2318;border:0;border-radius:10px;min-height:44px;padding:0 14px;cursor:pointer;touch-action:manipulation}
+button[aria-pressed=true],button[aria-selected=true]{background:var(--ink);color:#2a120d}
+:focus-visible{outline:3px solid var(--truck);outline-offset:2px}
+h2{font:700 20px/1.15 var(--head);margin:0 0 8px}h3{font:600 17px/1.2 var(--head);margin:0 0 4px}p{margin:0 0 10px}
+@media(min-width:860px){body{grid-template:minmax(0,1fr)/minmax(0,1fr) 400px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+#stage{position:relative;overflow:hidden;background:linear-gradient(#8fc4c9,#e8b79a 70%)}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#top{position:absolute;left:0;right:0;top:0;padding:max(10px,env(safe-area-inset-top)) 12px 26px;pointer-events:none;background:linear-gradient(#2a120dd9,#2a120d00);text-shadow:0 1px 3px #2a120d}
+#top h1{font:700 20px/1.1 var(--head);margin:0}
+#why{font:600 17px/1.25 Barlow,sans-serif;margin:3px 0 0;color:var(--truck)}
+#speed{position:absolute;right:12px;top:max(10px,env(safe-area-inset-top));text-align:right;font:700 38px/.9 var(--head);font-variant-numeric:tabular-nums;text-shadow:0 1px 4px #2a120d;pointer-events:none}
+#speed small{display:block;font:500 13px/1.3 Barlow,sans-serif}
+#views{position:absolute;left:12px;right:12px;bottom:10px;display:flex;gap:6px}
+#views button{background:#2a120dd0;padding:0 12px}#views button[aria-pressed=true]{background:var(--ink)}
+#views .r{margin-left:auto}
+.tag{position:absolute;left:0;top:0;font:600 13px/1 Barlow,sans-serif;padding:4px 7px;border-radius:6px;background:#123c40e6;color:#dffcfc;white-space:nowrap;pointer-events:none;will-change:transform}
+.tag.sonar{background:#4d3170e6;color:#f3e6ff}
+#load{position:absolute;inset:0;display:grid;place-items:center;text-align:center;font:600 18px/1.4 Barlow,sans-serif;color:#2a120d;padding:60px 24px}
+</style>
+<main id="stage" aria-label="3D mine view">
+<div id="load">Digging the pit…</div>
+<canvas id="gl"></canvas><div id="tags" aria-hidden="true"></div><div id="pins" aria-hidden="true"></div>
+<div id="top"><h1>HT-01, no one on board</h1><p id="why" role="status">Starting</p></div>
+<div id="speed"><span id="kmh">0</span><small>km/h</small></div>
+<div id="views"><button data-view="chase" aria-pressed="true">Chase</button><button data-view="above" aria-pressed="false">Above</button><button data-view="sensor" aria-pressed="false">Sensor eye</button><button id="play" class="r">Pause</button></div>
+</main>
+<style>
+#panel{background:var(--panel);display:grid;grid-template-rows:auto minmax(0,1fr)}
+#tabs{display:flex;gap:6px;padding:10px 12px 8px}#tabs button{flex:1;padding:0 6px}
+.tab{overflow-y:auto;padding:6px 16px max(24px,env(safe-area-inset-bottom));overscroll-behavior:contain}.tab[hidden]{display:none}
+.kp{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.kp b{display:block;font:700 28px/1 var(--head);font-variant-numeric:tabular-nums}.kp span{font-size:13px;line-height:1.25;display:block;color:var(--dim);margin-top:3px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-bottom:16px}
+canvas.p{width:100%;display:block;border-radius:10px;background:#1b0b08}
+.cap{font-size:14px;line-height:1.35;color:var(--dim);margin:6px 0 0}.cap b{color:var(--ink);font-weight:600}
+#log{list-style:none;margin:0;padding:0;font-size:15px}#log li{display:grid;grid-template-columns:48px 1fr;padding:6px 0;border-top:1px solid var(--line)}#log time{color:var(--dim);font-variant-numeric:tabular-nums}
+#log .stop{color:#ffb3a1}
+</style>
+<section id="panel" aria-label="Control room">
+<div id="tabs" role="tablist"><button role="tab" id="t0" aria-controls="p0" aria-selected="true">Monitor</button><button role="tab" id="t1" aria-controls="p1" aria-selected="false">Controls</button><button role="tab" id="t3" aria-controls="p3" aria-selected="false">Sensors</button><button role="tab" id="t2" aria-controls="p2" aria-selected="false">Guide</button></div>
+<div class="tab" id="p0" role="tabpanel" aria-labelledby="t0">
+<div class="kp"><div><b id="kG" style="color:var(--gps)">–</b><span>raw GPS error</span></div><div><b id="kE" style="color:var(--truck)">–</b><span>truck’s own error after fusing</span></div><div><b id="kT">0 t</b><span id="kC">ore moved, 0 contacts</span></div></div>
+<div class="two">
+<div><h3 style="color:var(--lidar)">LiDAR, <span id="lr">90</span> m</h3><canvas class="p" id="cL" height="170" role="img" aria-label="Top-down LiDAR points around the truck"></canvas><p class="cap" id="capL"></p></div>
+<div><h3 style="color:var(--sonar)">Sonar, 6 m</h3><canvas class="p" id="cS" height="170" role="img" aria-label="Sonar distances around the truck"></canvas><p class="cap" id="capS"></p></div></div>
+<h3>Position error, last 40 seconds</h3><canvas class="p" id="cE" height="110" role="img" aria-label="GPS error compared with fused position error"></canvas>
+<p class="cap" style="margin-bottom:16px">Mode: <b id="mode"></b></p>
+<h3>Truck log</h3><ul id="log"></ul>
+</div>
+<style>
+.sw{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:8px}.sw button{min-height:58px;display:grid;place-content:center;gap:4px;padding:0 4px}.sw small{font-weight:500;font-size:13px}
+.sw button[aria-pressed=true]{color:#1b0b08}#sLidar[aria-pressed=true]{background:var(--lidar)}#sSonar[aria-pressed=true]{background:var(--sonar)}#sGps[aria-pressed=true]{background:var(--gps)}
+label{display:grid;grid-template-columns:1fr auto;font-weight:600;margin-top:12px}label output{font-variant-numeric:tabular-nums}
+input[type=range]{grid-column:1/-1;width:100%;height:44px;margin:0;accent-color:var(--truck);font-size:16px}
+.act{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}.act button{flex:1 1 130px}.act .m{background:var(--truck);color:#2a120d}
+</style>
+<div class="tab" id="p1" role="tabpanel" aria-labelledby="t1" hidden>
+<h2>Break a sensor and watch it cope</h2>
+<div class="sw"><button id="sLidar" aria-pressed="true">LiDAR<small>on</small></button><button id="sSonar" aria-pressed="true">Sonar<small>on</small></button><button id="sGps" aria-pressed="true">GPS<small>on</small></button></div>
+<p class="cap" id="tip"></p>
+<label for="rN">GPS noise<output id="oN"></output><input type="range" id="rN" min="0" max="8" step="0.5"></label>
+<label for="rT">Other driverless machines<output id="oT"></output><input type="range" id="rT" min="0" max="8" step="1"></label>
+<label for="rD">Dust<output id="oD"></output><input type="range" id="rD" min="0" max="100" step="5"></label>
+<div class="act"><button class="m" id="rock">Drop a rock ahead</button><button id="fast" aria-pressed="false">Run at 3× speed</button><button id="reset">Start over</button></div>
+</div>
+<style>
+ol{list-style:none;margin:0 0 18px;padding:0}ol li{padding:10px 0;border-top:1px solid var(--line)}ol li b{font:700 18px/1.2 var(--head);display:block}ol .now{color:var(--truck);font-weight:600;font-variant-numeric:tabular-nums}
+.sen{border-radius:12px;padding:14px;margin-bottom:12px;color:#1b0b08}.sen p{margin:0 0 8px}.sen .f{font:700 21px/1.2 var(--head);font-variant-numeric:tabular-nums;margin:0}
+</style>
+<div class="tab" id="p2" role="tabpanel" aria-labelledby="t2" hidden>
+<div class="sen" style="background:var(--lidar)"><h2>LiDAR: laser, sees far</h2><p>A spinning unit on the mast fires laser beams all round, and four smaller units watch the corners. Each times its reflections. Distance is light speed × time ÷ 2.</p><p class="f" id="fL"></p><p style="margin-top:8px">Used for trucks, berms, rocks and reflector posts, up to 90 m in clear air. Weak points: dust, and a blind ring close to the truck that the corner units fill. See the Sensors tab.</p></div>
+<div class="sen" style="background:var(--sonar)"><h2>Sonar: sound, sees close</h2><p>Ten units on the bumpers send an ultrasonic ping and wait for the echo. Distance is sound speed × time ÷ 2.</p><p class="f" id="fS"></p><p style="margin-top:8px">Used for reversing, docking and tight gaps. Dust does not stop it, but each unit reaches only about 6 m.</p></div>
+<h2>What the truck does every moment</h2>
+<ol>
+<li><b>Find itself</b>Wheel speed and a gyro carry the position forward. GPS, the berms and the reflector posts correct it. A Kalman filter gives less weight to the noisier source.<div class="now" id="n1"></div></li>
+<li><b>Find everything else</b>LiDAR, radar and sonar hits are grouped into objects. Two sightings give each one a speed and direction.<div class="now" id="n2"></div></li>
+<li><b>Decide</b>Keep left, follow, give way, steer round a rock, or reverse if it is too tight.<div class="now" id="n3"></div></li>
+<li><b>Drive</b>Steer toward a point ahead on the planned path. Never go faster than it can stop within what it sees.<div class="now" id="n4"></div></li>
+<li><b>Fail safe</b>No LiDAR means creeping on sonar. No LiDAR and no sonar means a full stop.<div class="now" id="n5"></div></li></ol>
+<h2>What is simplified</h2>
+<p class="cap" style="font-size:15px">The mine is imaginary. The truck steers only from its own estimated position and sensor readings, and never sees the true position. But the simulator tells it which object each laser hit belongs to; a real truck must work that out. LiDAR view angles and dark-target ranges, sonar range and radar view follow published datasheets. To suit a phone it draws 16 of the LiDAR’s beams and caps LiDAR at 140 m and radar at 150 m. Noise values are teaching values.</p>
+</div>
+<style>
+.seg{display:flex;gap:6px;margin-bottom:14px}.seg button{flex:1;padding:0 4px}
+.vd{font-weight:600;margin:10px 0 0}.vd.bad{color:#ffb3a1}.vd.ok{color:#a5f0d0}
+.chips{display:flex;overflow-x:auto;gap:6px;margin:0 -16px 12px;padding:3px 16px}.chips button{flex:none;text-align:left;display:grid;grid-template-columns:12px 1fr;gap:8px;align-items:center;padding:6px 10px;font-size:14px}.chips i{width:12px;height:12px;border-radius:50%}
+#card{border-radius:12px;padding:14px;color:#1b0b08}#card p{margin:0 0 8px}
+dl{margin:12px 0 18px}dl div{padding:9px 0;border-top:1px solid var(--line)}dt{font-weight:600}dd{margin:2px 0 0;color:var(--dim)}
+.flow li{padding-left:16px;position:relative}.flow li::before{content:"";position:absolute;left:0;top:14px;bottom:-14px;width:5px;border-radius:3px;background:var(--c)}.flow li:last-child::before{bottom:8px}
+.t{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:9px 0;border-top:1px solid var(--line)}.t code{font:600 15px/1.3 Barlow,sans-serif}.t b{font-variant-numeric:tabular-nums;text-align:right}.t span{grid-column:1/-1;font-size:14px;line-height:1.3;color:var(--dim)}.t.al b{color:#ffb3a1}.t.al b::after{content:" alarm"}
+.pin{position:absolute;left:0;top:0;border:2px solid #1b0b08;border-radius:50%;width:18px;height:18px;margin:-9px;pointer-events:none}.pin.on{width:26px;height:26px;margin:-13px;box-shadow:0 0 0 4px #ffffffb0}
+a{color:var(--lidar)}
+</style>
+<div class="tab" id="p3" role="tabpanel" aria-labelledby="t3" hidden>
+<div class="seg" id="seg"><button aria-pressed="true">Place</button><button aria-pressed="false">Devices</button><button aria-pressed="false">Wiring</button><button aria-pressed="false">Tags</button></div>
+<div id="s0"><h2>Choose and mount the main LiDAR</h2>
+<div class="sw" id="types"><button data-t="OS0">Wide<small>90°, 35 m</small></button><button data-t="OS1">Medium<small>45°, 90 m</small></button><button data-t="OS2">Long<small>22.5°, 200 m</small></button></div>
+<canvas class="p" id="cB" height="140" role="img" aria-label="Side view of the truck showing the LiDAR beams and the hidden ground"></canvas>
+<div class="kp" style="margin:12px 0 0"><div><b id="bG"></b><span>ground hidden in front of bumper</span></div><div><b id="bR"></b><span>1.2 m rock hidden closer than this</span></div><div><b id="bS"></b><span>needed to stop from 40 km/h</span></div></div>
+<p class="vd" id="vd"></p>
+<label for="rH">Mounting height<output id="oH"></output><input type="range" id="rH" min="4" max="9" step="0.2"></label>
+<label for="rA">Tilt down<output id="oA"></output><input type="range" id="rA" min="0" max="20" step="1"></label>
+<div class="act"><button id="bC"></button><button id="bRd"></button></div>
+<p class="cap" style="font-size:15px">Wide, Medium and Long use Ouster OS0, OS1 and OS2 figures: vertical view, then range. These settings drive the truck. The red ring in the 3D view is the ground the main LiDAR cannot see. Range is on a dark 10% target, which is close to wet ore. Stopping distance assumes 0.5 s reaction and 2.6 m/s² braking on level ground: use your own brake test figures.</p></div>
+<div id="s1" hidden><div class="chips" id="chips"></div><div id="card"></div><dl id="spec"></dl></div>
+<div id="s2" hidden><h2>From sensor to brake</h2><ol class="flow" id="flow"></ol><h2>Sonar loop, live</h2><p class="f" id="ma" style="font:700 21px/1.25 var(--head);margin:0 0 6px"></p><p class="cap" style="margin-bottom:18px">Front centre unit. mA = 4 + 16 × (distance − 0.35) ÷ 5.65</p><h2>Commissioning order</h2><ol id="com"></ol><p class="cap" style="font-size:15px">Base the safety design on ISO 17757:2019, the standard for autonomous earth-moving and mining machines, with a risk assessment for your site. This page is a design aid, not a safety approval.</p></div>
+<div id="s3" hidden><h2>Live signal list</h2><div class="act" style="margin-top:0"><button id="copy">Copy tag list</button></div><div id="tagl"></div></div>
+<h3 style="margin-top:18px">Datasheets used</h3><p class="cap" style="font-size:15px"><a href="https://ouster.com/products/hardware/os1">Ouster OS1</a>, <a href="https://store.clearpathrobotics.com/products/os2-rev-7">OS2</a>, <a href="https://jkk-research.github.io/latest/wiki/ouster/">OS range summary</a>, <a href="https://levelfivesupplies.com/wp-content/uploads/2023/04/datasheet-rev7-v3p0-osdome.pdf">OSDome</a>, <a href="https://www.aumovio.com/en/solutions/driver-assistance/automated-assisted-driving/radar-technology/ars540.html">ARS540 radar</a>, <a href="https://files.pepperl-fuchs.com/online-catalogs/911360/files/assets/basic-html/page670.html">UC6000 ultrasonic</a>, <a href="https://www.septentrio.com/en/products/gnss-receivers/gnss-ins-ruggedized-boxes/asterx-sbi3-pro-plus">AsteRx SBi3 Pro+</a>, <a href="https://www.iso.org/standard/76126.html">ISO 17757</a>. Named models are examples, not endorsements. Confirm against the current datasheet before you buy.</p>
+</div>
+</section>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script src="sim.js"></script>
+<script src="sensors.js"></script>
+<script src="view.js"></script>
+</body></html>

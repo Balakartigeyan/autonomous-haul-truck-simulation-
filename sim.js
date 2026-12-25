@@ -1,0 +1,311 @@
+// Mine simulation: road, terrain, sensors, position filter, planner. No drawing in here.
+// Units: metres, seconds, radians. A vehicle at heading a faces (sin a, cos a). d = metres LEFT of the road centre.
+const Sim = (() => {
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v, lerp = (a, b, t) => a + (b - a) * t;
+  const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(6.28318 * Math.random());
+  const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
+
+  // ---------- haul road: closed loop, x / z / height ----------
+  const P = [[0,40,0],[-68,18,0],[-116,-48,8],[-126,-124,18],[-97,-196,28],[-22,-236,34],[58,-228,34],[118,-172,27],[126,-96,15],[98,-22,4],[58,28,0]];
+  const cat = (a, b, c, d, t) => .5 * (2*b + (c-a)*t + (2*a-5*b+4*c-d)*t*t + (3*b-a-3*c+d)*t*t*t);
+  const raw = [];
+  P.forEach((_, i) => { const q = k => P[(i + k + P.length) % P.length]; for (let j = 0; j < 200; j++) raw.push([0,1,2].map(m => cat(q(-1)[m], q(0)[m], q(1)[m], q(2)[m], j / 200))); });
+  const road = []; let acc = 0;
+  raw.forEach((p, i) => { const n = raw[(i + 1) % raw.length]; if (acc <= 0) { road.push({ x: p[0], z: p[1], y: p[2] }); acc += 1; } acc -= Math.hypot(n[0]-p[0], n[1]-p[1]); });
+  const N = road.length;
+  road.forEach((p, i) => { const a = road[(i+N-3)%N], b = road[(i+3)%N], l = Math.hypot(b.x-a.x, b.z-a.z); p.tx = (b.x-a.x)/l; p.tz = (b.z-a.z)/l; p.g = (b.y-a.y)/l; });
+  const at = s => { s = ((s % N) + N) % N; const i = s | 0, f = s - i, a = road[i], b = road[(i+1)%N]; return { x: lerp(a.x,b.x,f), z: lerp(a.z,b.z,f), y: lerp(a.y,b.y,f), tx: a.tx, tz: a.tz, g: a.g, a: Math.atan2(a.tx, a.tz) }; };
+  const pos = (s, d) => { const p = at(s); p.x += p.tz * d; p.z -= p.tx * d; return p; };
+  const dS = (a, b) => (((a - b + N/2) % N) + N) % N - N/2;
+  const project = (x, z, hint, span = 15) => {
+    let bi = 0, bd = 1e9; const lo = hint == null ? 0 : Math.round(hint) - span, hi = hint == null ? N : lo + 2*span;
+    for (let i = lo; i < hi; i++) { const p = road[((i%N)+N)%N], q = (p.x-x)**2 + (p.z-z)**2; if (q < bd) { bd = q; bi = i; } }
+    const p = road[((bi%N)+N)%N], f = (x-p.x)*p.tx + (z-p.z)*p.tz;
+    return { s: (((bi+f)%N)+N)%N, d: (x-p.x)*p.tz - (z-p.z)*p.tx };
+  };
+  const nearS = (x, z) => project(x, z).s;
+  const HALF = 14, LANE = 6.5, SHOVEL = nearS(0, 40), CRUSHER = nearS(-22, -236);
+  const CROSS = [nearS(-60, 21), nearS(50, -230)];
+  const gapAt = s => { let g = 1; for (const c of CROSS) g = Math.min(g, smooth(6, 9, Math.abs(dS(s, c)))); return g; };
+
+  // ---------- ground ----------
+  const hash = (x, z) => { const s = Math.sin(x*127.1 + z*311.7) * 43758.5453; return s - Math.floor(s); };
+  const noise = (x, z) => { const i = Math.floor(x), j = Math.floor(z), u = smooth(0,1,x-i), v = smooth(0,1,z-j); return lerp(lerp(hash(i,j),hash(i+1,j),u), lerp(hash(i,j+1),hash(i+1,j+1),u), v); };
+  const BENCH = 8.5;
+  const base = (x, z) => {
+    const r0 = Math.hypot(x, z - 20), r = r0 * (.92 + .16 * noise(x/60+9, z/60+4)), q = clamp((r - 88) / 26, 0, 4), f = Math.min(Math.floor(q), 3);
+    return BENCH * (f + smooth(0, .38, q - f)) + noise(x/14, z/14) * .8 + smooth(270, 420, Math.hypot(x, z+90)) * (12 + 62 * noise(x/75+3, z/75+7));
+  };
+  const G0X = -270, G0Z = -380, GN = 540, near = new Int16Array((GN/2)**2).fill(-1), nd = new Float32Array((GN/2)**2).fill(1e9);
+  road.forEach((p, k) => { const ci = (p.x-G0X)/2, cj = (p.z-G0Z)/2; for (let j = Math.max(0,cj-27|0); j < Math.min(GN/2, cj+27); j++) for (let i = Math.max(0,ci-27|0); i < Math.min(GN/2, ci+27); i++) { const q = (G0X+i*2-p.x)**2 + (G0Z+j*2-p.z)**2, c = j*GN/2+i; if (q < nd[c]) { nd[c] = q; near[c] = k; } } });
+  const rel = (x, z) => { const i = Math.round((x-G0X)/2), j = Math.round((z-G0Z)/2); if (i < 0 || j < 0 || i >= GN/2 || j >= GN/2) return null; const k = near[j*GN/2+i]; return k < 0 ? null : project(x, z, k, 3); };
+  // terrain mesh height: sits just under the road surface, blends out to the benches
+  const terrain = (x, z) => {
+    let h = base(x, z); const r = rel(x, z); if (!r) return h;
+    const y = at(r.s).y, a = Math.abs(r.d), c = 1 - gapAt(r.s);
+    h = lerp(y - .9, h, smooth(22, 46, a));
+    return c > 0 ? lerp(h, a < 21 ? y - .5 : y, c * (1 - smooth(46, 54, a))) : h;
+  };
+  const bermY = a => a < HALF ? 0 : a < 16.2 ? a - HALF : a < 18.5 ? 2.2 * (18.5 - a) / 2.3 : 0;
+  const grid = new Float32Array(GN * GN);
+  for (let j = 0; j < GN; j++) for (let i = 0; i < GN; i++) { const x = G0X+i, z = G0Z+j, r = rel(x, z), a = r ? Math.abs(r.d) : 99; grid[j*GN+i] = a < 22 ? at(r.s).y + bermY(a) * gapAt(r.s) : terrain(x, z); }
+  const ground = (x, z) => { const u = x-G0X, v = z-G0Z, i = u|0, j = v|0; if (u < 0 || v < 0 || i >= GN-1 || j >= GN-1) return base(x, z); const f = u-i, g = v-j, k = j*GN+i; return (grid[k]*(1-f)+grid[k+1]*f)*(1-g) + (grid[k+GN]*(1-f)+grid[k+GN+1]*f)*g; };
+
+  // reflector posts: surveyed landmarks the LiDAR can recognise
+  const posts = []; for (let s = 12, k = 0; s < N - 10; s += 32, k++) if (gapAt(s) > .9) { const p = pos(s, k % 2 ? 16.4 : -16.4); posts.push({ x: p.x, z: p.z, y: p.y + 2, seen: -9 }); }
+
+  // ---------- state ----------
+  const set = { lidar: true, sonar: true, gps: true, noise: 3, traffic: 6, dust: .1, type: 'OS1', mh: 7.4, tilt: 0, corner: true, radar: true };
+  const ego = { name: 'HT-01', hl: 6.5, hw: 3.75, h: 6.5, v: 0, steer: 0, load: 0, bed: 0, phase: 'toShovel', timer: 0, trips: 0 };
+  const est = { x: 0, z: 0, a: 0, P: null, s: 0, d: LANE };
+  const S = { t: 0, set, ego, est, rocks: [], cars: [], tracks: new Map(), log: [], contacts: 0, tonnes: 0, plan: { v: 0, d: LANE, why: 'Starting' }, mode: 'Full speed', gpsFix: null, gpsErr: 0, estErr: 0, sigma: 1, hist: [], sonar: [], dock: null, lidarNear: null, shovelT: 0, rays: 0 };
+  const log = (m, k = '') => { if (S.log[0]?.m === m && S.t - S.log[0].t < 8) return; S.log.unshift({ t: S.t, m, k }); S.log.length = Math.min(S.log.length, 30); };
+  const TYPES = [
+    { name: 'Water cart', kind: 'water', dir: -1, hl: 5, hw: 3, h: 5, vm: 6 },
+    { name: 'HT-02', kind: 'truck', dir: 1, hl: 6.5, hw: 3.75, h: 6.5, vm: 9 },
+    { name: 'Survey rover', kind: 'rover', cross: 0, hl: 2.4, hw: 1.2, h: 2, vm: 4 },
+    { name: 'Grader', kind: 'grader', dir: -1, hl: 5, hw: 1.9, h: 3.6, vm: 4.5 },
+    { name: 'Dozer', kind: 'dozer', cross: 1, hl: 3.8, hw: 2.4, h: 3.6, vm: 3 },
+    { name: 'HT-03', kind: 'truck', dir: 1, hl: 6.5, hw: 3.75, h: 6.5, vm: 9.5 },
+    { name: 'Fuel tanker', kind: 'water', dir: -1, hl: 5, hw: 3, h: 5, vm: 7 },
+    { name: 'HT-04', kind: 'truck', dir: 1, hl: 6.5, hw: 3.75, h: 6.5, vm: 8.5 }];
+  const place = c => {
+    if (c.dir) Object.assign(c, pos(c.s, c.d * c.dir), { a: at(c.s).a + (c.dir < 0 ? Math.PI : 0) });
+    else { const p = pos(c.s, c.u); Object.assign(c, { x: p.x, z: p.z, y: p.y, a: p.a + (c.way > 0 ? Math.PI/2 : -Math.PI/2), g: 0 }); }
+  };
+  const fitTraffic = () => {
+    while (S.cars.length > set.traffic) { const c = S.cars.pop(); S.tracks.delete(c.name); }
+    while (S.cars.length < set.traffic) {
+      const T = TYPES[S.cars.length], c = { ...T, v: 0, d: LANE, load: 0, bed: 0, timer: 0, phase: 'toShovel' };
+      if (T.dir) { let s = 0; for (let k = 0; k < 60; k++) { s = Math.random() * N; if ([ego, ...S.cars].every(o => Math.abs(dS(o.s, s)) > 45)) break; } c.s = s; if (T.dir > 0) { const loaded = dS(s, SHOVEL) > 0; c.load = loaded ? 1 : 0; c.phase = loaded ? 'toCrusher' : 'toShovel'; } }
+      else { c.s = CROSS[T.cross]; c.u = -46; c.way = 1; c.timer = 3; }
+      place(c); S.cars.push(c);
+    }
+  };
+  const structures = [[SHOVEL, 28, 5, 5, 8, 'Shovel'], [CRUSHER, 33, 8, 7, 16, 'Crusher']].map(([s, d, hl, hw, h, name]) => { const p = pos(s, d); return { x: p.x, z: p.z, y: p.y, a: p.a, hl, hw, h, name, fixed: true }; });
+
+  const reset = () => {
+    S.t = 0; S.rocks = []; S.cars = []; S.tracks.clear(); S.log = []; S.hist = []; S.contacts = S.tonnes = 0; S.dock = null; S.nextRock = 25; S.gpsFix = null;
+    Object.assign(ego, { s: SHOVEL - 95, d: LANE, v: 0, w: 0, steer: 0, commit: 0, load: 0, bed: 0, phase: "toShovel", timer: 0, trips: 0, stuck: 0, back: 0 }); gps.next = sonNext = radNext = gps.bx = gps.bz = 0; S.bermT = null; for (const k in S) if (/^c(Rock|HT|Water|Survey|Grader|Dozer|Fuel)/.test(k)) delete S[k];
+    const p = pos(ego.s, LANE); Object.assign(ego, { s: (ego.s+N)%N, x: p.x, z: p.z, y: p.y, a: p.a, g: p.g });
+    Object.assign(est, { x: p.x, z: p.z, a: p.a, s: ego.s, d: LANE, P: [[1,0,0],[0,1,0],[0,0,.01]] });
+    fitTraffic(); log('HT-01 online. No operator on board.');
+  };
+
+  // ---------- position filter (extended Kalman filter: x, z, heading) ----------
+  const update = (y, H, R, gate) => { // one scalar measurement at a time
+    const P = est.P, PH = P.map(r => r[0]*H[0]+r[1]*H[1]+r[2]*H[2]), q = H[0]*PH[0]+H[1]*PH[1]+H[2]*PH[2]+R;
+    if (gate && y*y > gate*q) return false;
+    const K = PH.map(v => v/q); est.x += K[0]*y; est.z += K[1]*y; est.a = wrapA(est.a + K[2]*y);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) P[i][j] -= K[i]*PH[j];
+    return true;
+  };
+  const gps = { bx: 0, bz: 0, next: 0 };
+  const localise = dt => {
+    const v = ego.v * (1 + .015*gauss()) + .03*gauss(), w = ego.w + .004*gauss() + .0008;
+    est.a = wrapA(est.a + w*dt); const sn = Math.sin(est.a), cs = Math.cos(est.a); est.x += v*sn*dt; est.z += v*cs*dt;
+    const F = [[1,0,v*cs*dt],[0,1,-v*sn*dt],[0,0,1]], P = est.P, A = F.map(r => [0,1,2].map(j => r[0]*P[0][j]+r[1]*P[1][j]+r[2]*P[2][j]));
+    est.P = A.map((r, i) => [0,1,2].map(j => r[0]*F[j][0]+r[1]*F[j][1]+r[2]*F[j][2] + (i === j ? (i < 2 ? (.004 + .01*Math.abs(v))*dt : 4e-5*dt) : 0)));
+    gps.bx += -gps.bx*dt/14 + set.noise*.32*Math.sqrt(dt)*gauss()*.7; gps.bz += -gps.bz*dt/14 + set.noise*.32*Math.sqrt(dt)*gauss()*.7;
+    if (S.t >= gps.next) { gps.next = S.t + .2;
+      if (set.gps) { const g = { x: ego.x + gps.bx + set.noise*.6*gauss(), z: ego.z + gps.bz + set.noise*.6*gauss() }; S.gpsFix = g; S.gpsErr = Math.hypot(g.x-ego.x, g.z-ego.z); S.gpsN = (S.gpsN||0)+1;
+        // GPS errors drift slowly, so repeated fixes are not independent: trust each one little
+        const R = 1 + (set.noise*3.2)**2; update(g.x-est.x, [1,0,0], R, 16); update(g.z-est.z, [0,1,0], R, 16); } else S.gpsFix = null; }
+    const r = project(est.x, est.z, est.s, 25); est.s = r.s; est.d = r.d; S.sigma = Math.sqrt(est.P[0][0] + est.P[1][1]);
+  };
+  const lateral = (d, R) => { const p = at(est.s); return update(d - est.d, [p.tz, -p.tx, 0], R, 25); };
+
+  // ---------- ray tests ----------
+  const hitBox = (o, x, y, z, dx, dy, dz) => { // horizontal slab test, then height
+    const s = Math.sin(o.a), c = Math.cos(o.a), rx = x-o.x, rz = z-o.z, f = rx*s+rz*c, l = rx*c-rz*s, vf = dx*s+dz*c, vl = dx*c-dz*s;
+    let t0 = 0, t1 = 1e9;
+    for (const [p, v, h] of [[f, vf, o.hl], [l, vl, o.hw]]) { if (Math.abs(v) < 1e-6) { if (Math.abs(p) > h) return 1e9; continue; } let a = (-h-p)/v, b = (h-p)/v; if (a > b) [a, b] = [b, a]; t0 = Math.max(t0, a); t1 = Math.min(t1, b); }
+    if (t0 > t1) return 1e9; const top = o.y + o.h, y0 = y + dy*t0;
+    if (y0 <= top && y0 >= o.y - .5) return t0;
+    if (y0 > top && dy < 0) { const t = (top-y)/dy; if (t < t1) return t; }
+    return 1e9;
+  };
+
+  // ---------- spinning LiDAR ----------
+  // Datasheet figures (Ouster REV7 family): half vertical field of view in degrees, range on a dark 10 % target in metres
+  const LIDARS = { OS0: { half: 45, r: 35 }, OS1: { half: 22.5, r: 90 }, OS2: { half: 11.25, r: 200 } }, SIMCAP = 140;
+  const RINGS = 16, AZ = 240, HZ = 5, CAZ = 36, CEL = [-70,-50,-34,-20,-8,4].map(d => d*Math.PI/180), PER = RINGS*AZ + 4*CAZ*CEL.length, CAP = PER*3, SENS = { f: 5.4 };
+  const L = { az: 0, n: 0, world: new Float32Array(CAP*3), kind: new Uint8Array(CAP), local: new Float32Array(CAP*2), RINGS, AZ, CAP, PER, angle: 0, range: 90 };
+  const CORNERS = [[6.3,3.6,45],[6.3,-3.6,-45],[-6.3,3.6,135],[-6.3,-3.6,-135]].map(([f,l,b]) => ({ f, l, b: b*Math.PI/180, y: 2.4 }));
+  // geometry an installer needs: where the lowest beam lands, and how far a 1.2 m rock stays hidden (both from the front bumper)
+  const blind = () => { const q = LIDARS[set.type], low = Math.min(89, q.half+set.tilt)*Math.PI/180, off = ego.hl-SENS.f; return { low: q.half+set.tilt, ring: set.mh/Math.tan(low), ground: Math.max(0, set.mh/Math.tan(low)-off), rock: Math.max(0, (set.mh-1.2)/Math.tan(low)-off), dark: q.r }; };
+  const elev = r => { const q = LIDARS[set.type], lo = -(q.half+set.tilt), hi = Math.min(2.5, q.half-set.tilt); return (hi + (lo-hi)*Math.pow(1-r/(RINGS-1), 1.5))*Math.PI/180; };
+  const cast = (ox, oy, oz, dx, dy, dz, range, list, t0 = 4) => { // first thing a laser beam meets
+    let t = range, kind = 0, ob = null; for (const o of list) { const h = hitBox(o, ox, oy, oz, dx, dy, dz); if (h < t) { t = h; ob = o; kind = o.fixed ? 2 : 3; } }
+    let pt = t0, pg = oy + dy*t0 - ground(ox+dx*t0, oz+dz*t0); if (pg <= 0) return t0 < t ? { t: t0, kind: 1, ob: null } : { t, kind, ob };
+    for (let q = t0*1.5; pt < t; q += t0*.25 + q*.06) { const g = oy+dy*q - ground(ox+dx*q, oz+dz*q); if (g <= 0) { const h = pt + (q-pt)*pg/(pg-g); if (h < t) return { t: h, kind: 1, ob: null }; break; } pt = q; pg = g; }
+    return { t, kind, ob };
+  };
+  const store = (c, x, y, z, f, l) => { const i = L.n++ % CAP; L.kind[i] = c; L.world[i*3] = x; L.world[i*3+1] = c ? y : -999; L.world[i*3+2] = z; L.local[i*2] = f; L.local[i*2+1] = l; };
+  let sect = 0, targets = [], hits = new Map(), left = [], right = [], nearR = 1e9, good = 0, shot = 0;
+  const median = a => a.sort((p, q) => p-q)[a.length >> 1];
+  const seeTrack = (o, src, dt) => { // measured relative to the real truck, placed on the map with the ESTIMATED pose
+    const rx = o.x-ego.x, rz = o.z-ego.z, s = Math.sin(ego.a), c = Math.cos(ego.a), f = rx*s+rz*c + .12*gauss(), l = rx*c-rz*s + .12*gauss(), S2 = Math.sin(est.a), C2 = Math.cos(est.a);
+    const x = est.x + f*S2 + l*C2, z = est.z + f*C2 - l*S2, p = project(x, z, est.s + f, 40), ra = o.a - at(p.s).a, hs = Math.abs(Math.cos(ra))*o.hl + Math.abs(Math.sin(ra))*o.hw, hd = Math.abs(Math.sin(ra))*o.hl + Math.abs(Math.cos(ra))*o.hw;
+    let k = S.tracks.get(o.name);
+    if (!k) { S.tracks.set(o.name, k = { name: o.name, rock: !!o.rock, vs: 0, vd: 0, s: p.s, d: p.d, born: S.t }); log(`${src} found ${o.rock ? 'a rock' : o.name} at ${Math.hypot(f, l).toFixed(0)} m`, src); }
+    else { const h = Math.max(.1, S.t - k.last), es = dS(p.s, k.s), ed = p.d - k.d; k.s = (k.s + .7*es + N)%N; k.d += .7*ed; if (!k.rock) { const g = S.t-k.born < 1 ? .8 : .35; k.vs += g*es/h; k.vd += g*ed/h; if (h > .15) { k.vs = clamp(k.vs, -13, 13); k.vd = clamp(k.vd, -7, 7); if (Math.abs(k.vs) > 1.5 && Math.abs(k.vd) < 1.5) k.dir = Math.sign(k.vs); } } }
+    Object.assign(k, { hs, hd, last: S.t, src, x, z, a: o.a - ego.a + est.a, hl: o.hl, hw: o.hw, h: o.h, y: o.y, f, l, dist: Math.max(0, Math.hypot(f, l) - ego.hl) });
+  };
+  const lidar = dt => {
+    { const m = Math.min(SIMCAP, LIDARS[set.type].r); L.range = Math.min(m, lerp(m, 26, set.dust)); } if (!set.lidar) { L.n = 0; S.lidarNear = null; S.rays = 0; return; }
+    sect += dt*HZ*AZ; const sa = Math.sin(ego.a), ca = Math.cos(ego.a), ox = ego.x+sa*SENS.f, oz = ego.z+ca*SENS.f, oy = ego.y+set.mh, all = [...S.cars, ...S.rocks, ...structures];
+    for (; sect >= 1; sect--) {
+      if (L.az === 0) { targets = all.filter(o => Math.hypot(o.x-ox, o.z-oz) < L.range+12); hits.clear(); left = []; right = []; nearR = 1e9; good = shot = 0; }
+      const b = L.az/AZ*2*Math.PI, dirx = Math.sin(ego.a+b), dirz = Math.cos(ego.a+b); L.angle = b;
+      for (let r = 0; r < RINGS; r++) {
+        const el = elev(r) + Math.atan(ego.g)*Math.cos(b), ce = Math.cos(el), dx = dirx*ce, dz = dirz*ce, dy = Math.sin(el); let { t, kind, ob } = cast(ox, oy, oz, dx, dy, dz, L.range, targets); shot++;
+        if (Math.random() < set.dust*.16) { const f = 3 + Math.random()*16; if (f < t) { t = f; ob = null; kind = 4; } }   // beam bounced off dust
+        S.rays = PER*HZ; if (!kind) { store(0, 0, 0, 0, 0, 0); continue; } if (kind !== 4) good++;
+        t += .03*gauss(); const x = ox+dx*t, y = oy+dy*t, z = oz+dz*t, f = SENS.f + t*ce*Math.cos(b), l = t*ce*Math.sin(b), hgt = y - ego.y;
+        if (kind === 1 && hgt - f*ego.g > .6) kind = 5; store(kind, x, y, z, f, l);
+        if (ob && !ob.fixed) { hits.set(ob, (hits.get(ob)||0)+1); if (t < nearR) nearR = t; }
+        if (kind === 5 && Math.abs(f) < 9 && hgt < 2.4 && Math.abs(l)-hgt < 24) (l > 0 ? left : right).push(Math.abs(l)-hgt);
+      }
+      if (++L.az < AZ) continue; L.az = 0; S.returns = good/Math.max(1, shot);
+      for (const [o, n] of hits) if (n >= 2) seeTrack(o, 'LiDAR');
+      if (set.corner) { const found = new Map(), near = all.filter(o => Math.hypot(o.x-ego.x, o.z-ego.z) < 45);
+        for (const c of CORNERS) { const x0 = ego.x+sa*c.f+ca*c.l, z0 = ego.z+ca*c.f-sa*c.l, y0 = ego.y+c.y+ego.g*c.f;
+          for (let i = 0; i < CAZ; i++) { const b = c.b + ((i+.5)/CAZ-.5)*Math.PI*1.45, h = ego.a+b; for (const e of CEL) { const ce = Math.cos(e), q = cast(x0, y0, z0, Math.sin(h)*ce, Math.sin(e), Math.cos(h)*ce, Math.min(35, L.range), near, .8);
+            if (!q.kind) { store(0, 0, 0, 0, 0, 0); continue; } const y = y0+Math.sin(e)*q.t, f = c.f+Math.cos(b)*ce*q.t, l = c.l+Math.sin(b)*ce*q.t, hg = y-ego.y-f*ego.g, k = q.kind === 1 && hg > .6 ? 5 : q.kind; store(k, x0+Math.sin(h)*ce*q.t, y, z0+Math.cos(h)*ce*q.t, f, l);
+            if (q.ob && !q.ob.fixed) found.set(q.ob, (found.get(q.ob)||0)+1); if (k === 5 && Math.abs(f) < 9 && hg < 2.2 && Math.abs(l)-hg < 24) (l > 0 ? left : right).push(Math.abs(l)-hg); } } }
+        for (const [o, n] of found) if (n >= 2 && !hits.has(o)) seeTrack(o, 'Corner LiDAR'); }
+      S.lidarNear = nearR < 1e9 ? nearR : null;
+      const a = left.length > 5 ? median(left) : null, c = right.length > 5 ? median(right) : null; S.berm = [a, c];
+      if (a != null) lateral(HALF - a, .12); if (c != null) { const p = project(est.x, est.z, est.s); est.s = p.s; est.d = p.d; lateral(c - HALF, .3); }
+      let seen = 0; for (const p of posts) { const rx = p.x-ego.x, rz = p.z-ego.z, D = Math.hypot(rx, rz); if (D > Math.min(60, L.range*.7) || D < 5) continue;
+        if (targets.some(o => hitBox(o, ox, oy, oz, (p.x-ox)/D, (p.y+2-oy)/D, (p.z-oz)/D) < D-2)) continue;
+        const ex = p.x-est.x, ez = p.z-est.z, q = Math.hypot(ex, ez), br = wrapA(Math.atan2(rx, rz)-ego.a) + .006*gauss(), eb = wrapA(Math.atan2(ex, ez)-est.a);
+        update(D + .08*gauss() - q, [-ex/q, -ez/q, 0], .06, 60); update(wrapA(br-eb), [-ez/(q*q), ex/(q*q), -1], 2e-4, 60); p.seen = S.t; seen++; }
+      S.posts = seen;
+    }
+  };
+
+  // ---------- radar: 77 GHz, front and rear. Works through dust, measures speed directly, poor on rocks ----------
+  let radNext = 0; const radar = () => { if (S.t < radNext) return; radNext = S.t + .1; S.radar = 0; if (!set.radar) return;
+    for (const o of S.cars) { const rx = o.x-ego.x, rz = o.z-ego.z, D = Math.hypot(rx, rz), b = wrapA(Math.atan2(rx, rz)-ego.a); if (D > 150 || (Math.abs(b) > 1.05 && Math.abs(b) < 2.09)) continue;
+      const f = (Math.abs(b) < 1.6 ? 1 : -1)*6.6, x0 = ego.x+Math.sin(ego.a)*f, z0 = ego.z+Math.cos(ego.a)*f, y0 = ego.y+2+ego.g*f, ex = o.x-x0, ez = o.z-z0, ey = o.y+o.h*.7-y0, d = Math.hypot(ex, ey, ez); let clear = true;
+      for (let q = 4; q < d-4; q += 4) if (ground(x0+ex*q/d, z0+ez*q/d) > y0+ey*q/d) { clear = false; break; }
+      if (!clear) continue; S.radar++; const k = S.tracks.get(o.name); if (!k || S.t-k.last > .3) seeTrack(o, 'Radar'); } };
+
+  // ---------- sonar: 10 ultrasonic units at bumper height, 0.35 to 6 m each ----------
+  const RANGE = 6, DEAD = .35, UNITS = [['Front left',6.5,2.6,18],['Front',6.5,0,0],['Front right',6.5,-2.6,-18],['Left front',3.5,3.75,90],['Left rear',-3.5,3.75,90],['Right front',3.5,-3.75,-90],['Right rear',-3.5,-3.75,-90],['Rear left',-6.5,2.6,165],['Rear',-6.5,0,180],['Rear right',-6.5,-2.6,195]].map(([name,f,l,b]) => ({ name, f, l, b: b*Math.PI/180, r: RANGE, hit: false }));
+  S.sonar = UNITS; let sonNext = 0;
+  const sonar = () => {
+    if (S.t < sonNext) return; sonNext = S.t + .1; const sa = Math.sin(ego.a), ca = Math.cos(ego.a), objs = [...S.cars, ...S.rocks].filter(o => Math.hypot(o.x-ego.x, o.z-ego.z) < 28);
+    for (const u of UNITS) { u.r = RANGE; u.hit = false; if (!set.sonar) continue; let ob = null; const x = ego.x+sa*u.f+ca*u.l, z = ego.z+ca*u.f-sa*u.l, y0 = ego.y + ego.g*u.f;
+      for (let k = -2; k <= 2; k++) { const b = ego.a+u.b+k*.13, dx = Math.sin(b), dz = Math.cos(b);
+        for (const o of objs) { const t = hitBox({ ...o, y: o.y-3, h: o.h+3 }, x, y0+.8, z, dx, 0, dz); if (t < u.r) { u.r = t; ob = o; u.hit = true; } }
+        for (let t = .5; t < u.r; t += .5) { const sl = ego.g*Math.cos(b-ego.a); if (ground(x+dx*t, z+dz*t) > y0 + .9 + sl*t) { u.r = t; ob = null; u.hit = true; break; } } }
+      if (u.hit) u.r = Math.max(DEAD, u.r + .02*gauss()); u.obj = !!ob;
+      if (ob) { const k = S.tracks.get(ob.name); if (!k || S.t - k.last > .35) seeTrack(ob, 'Sonar'); } }
+    if (set.sonar && !set.lidar) { const l = UNITS.filter(u => u.name.startsWith('Left') && u.hit && !u.obj); if (l.length === 2) lateral(HALF + .9 - (l[0].r + l[1].r)/2 - ego.hw, .5); }
+  };
+
+  // ---------- planner: shared by every machine. Everything is in the machine's own forward / left frame ----------
+  const plan = (me, list, vmax) => {
+    const out = { v: vmax, d: LANE, why: '' }, B = 1.7, need = r => r.hd + me.hw + 1.3, rocks = list.filter(o => o.rock && o.ds > -(o.hs+me.hl+3) && o.ds < 62);
+    if (rocks.length) {
+      const opts = [LANE]; rocks.forEach(r => opts.push(r.d+need(r), r.d-need(r)));
+      const ok = opts.filter(d => d < 9.5 && d > -7 && rocks.every(r => Math.abs(r.d-d) >= need(r)-.01)).sort((a, b) => Math.abs(a-LANE)-Math.abs(b-LANE));
+      const first = Math.min(...rocks.map(r => r.ds-r.hs-me.hl));
+      if (!ok.length) { out.stopAt = first-6; out.why = 'Road blocked by rocks'; }
+      else if (ok[0] !== LANE) { out.d = ok[0];
+        const onc = list.find(o => o.face < 0 && o.d < 2 && o.ds > -8 && o.ds < Math.max(45, first+55));
+        if (out.d-me.hw < -2 && onc && !me.commit && first > 9) { out.d = LANE; out.stopAt = first-15; out.why = `Rock ahead. Giving way to ${onc.name}`; }
+        else { me.commit = 1; out.why = 'Steering around a rock'; } }
+    } else me.commit = 0;
+    // someone else is using the middle: move over
+    const mid = list.find(o => o.face < 0 && o.ds > -4 && o.ds < 60 && o.d + o.hd > -1.9 && o.d < 5); if (mid && !me.commit) { out.d = 9.4; out.why = `Moving over for ${mid.name}`; }
+    let hard = 0;
+    for (const o of list) {
+      const gap = o.ds-o.hs-me.hl; if (o.ds < 0 || gap > 75) continue;
+      const dA = out.d + (me.d-out.d)*Math.exp(-Math.max(0, gap)/11), t = Math.min(4, Math.max(0, gap)/Math.max(me.v, 2)), f = Math.abs(o.vd) > .5 ? o.d+o.vd*t : o.d, m = o.rock ? .5 : .7;
+      if (Math.max(o.d, f)+o.hd < dA-me.hw-m || Math.min(o.d, f)-o.hd > dA+me.hw+m) continue;
+      const crossing = Math.abs(o.vd) > .8, vs = crossing ? 0 : Math.max(0, o.vs), mar = o.rock ? 4 : 6, v = gap < mar ? Math.max(0, vs-1) : vs + Math.sqrt(2*B*(gap-mar));
+      if (v < out.v) { out.v = v; if (v < vmax*.9) out.why = o.rock ? `Slowing for a rock, ${gap.toFixed(0)} m` : crossing ? `Giving way to ${o.name}` : vs > 1 ? `Following ${o.name}, ${gap.toFixed(0)} m` : `Stopping for ${o.name}, ${Math.max(0, gap).toFixed(0)} m`; }
+      if (gap < 3 + me.v*me.v/5 - vs*vs/5) hard = 1; if (o.rock && gap < 10 && me.v < .3) out.blocked = 1;
+    }
+    if (out.stopAt != null) out.v = Math.min(out.v, out.stopAt <= 0 ? 0 : Math.sqrt(2*B*out.stopAt));
+    out.hard = hard; return out;
+  };
+  const view = (o, s, dir) => ({ name: o.name, rock: o.rock, ds: dS(o.s, s)*dir, d: o.d*dir, vs: o.vs*dir, vd: o.vd*dir, face: (o.dir||0)*dir, hs: o.hs, hd: o.hd });
+  const truth = o => o.rock ? { ...o, vs: 0, vd: 0, hs: o.hl, hd: o.hw } : o.dir ? { name: o.name, s: o.s, d: o.d*o.dir, vs: o.v*o.dir, vd: 0, dir: o.dir, hs: o.hl, hd: o.hw } : { name: o.name, s: o.s, d: o.u, vs: 0, vd: o.v*o.way, hs: o.hw, hd: o.hl };
+
+  // haul cycle shared by all trucks: returns stopping speed for the next station
+  const station = (m, s, dt) => {
+    const going = m.phase === 'toShovel' ? SHOVEL : CRUSHER, gap = dS(going, s);
+    if (m.phase === 'loading') { m.timer += dt; m.load = clamp(m.timer/10, 0, 1); S.shovelT = S.t; if (m.timer > 10.5) { m.phase = 'toCrusher'; if (m === ego) log('Loaded with 220 t. Heading for the crusher.'); } return 0; }
+    if (m.phase === 'dumping') { m.timer += dt; m.bed = m.timer < 6 ? smooth(0, 4, m.timer) : 1-smooth(6, 9, m.timer); m.load = 1-smooth(2, 5.5, m.timer); if (m.timer > 9.2) { m.bed = 0; m.phase = 'toShovel'; if (m === ego) { ego.trips++; S.tonnes += 220; log('Dumped 220 t. Returning empty.'); } } return 0; }
+    if (gap > -3 && gap < .5 && m.v < .35) { m.phase = m.phase === 'toShovel' ? 'loading' : 'dumping'; m.timer = 0; if (m === ego) { S.dock = Math.abs(dS(going, ego.s)); log(`Docked at the ${m.phase === 'loading' ? 'shovel' : 'crusher'}, ${S.dock.toFixed(1)} m off the mark`); } return 0; }
+    return gap > -3 && gap < 80 ? Math.sqrt(2*1.1*Math.max(0, gap)) : 99;
+  };
+
+  const step = dt => {
+    S.t += dt; fitTraffic();
+    if (S.t > S.nextRock) { S.nextRock = S.t + 38 + Math.random()*25; dropRock(65 + Math.random()*35); }
+    S.rocks = S.rocks.filter(r => S.t - r.t0 < 80 || Math.abs(dS(r.s, ego.s)) < 30);
+    const egoT = { name: ego.name, s: ego.s, d: ego.d, vs: ego.v, vd: 0, dir: 1, hs: ego.hl, hd: ego.hw }, world = [egoT, ...S.cars.map(truth), ...S.rocks.map(truth)];
+    // other driverless machines
+    for (const c of S.cars) {
+      if (c.dir) {
+        const p = plan(c, world.filter(o => o.name !== c.name).map(o => view(o, c.s, c.dir)), c.vm); if (c.kind === 'truck') p.v = Math.min(p.v, station(c, c.s, dt));
+        c.v += clamp(p.v-c.v, -(p.hard ? 5 : 2.4)*dt, .9*dt); c.v = Math.max(0, c.v); c.s = (c.s+c.v*c.dir*dt+N)%N; c.d += clamp(p.d-c.d, -1, 1)*Math.max(.35, .3*c.v)*dt;
+      } else {
+        const edge = Math.abs(c.u), entering = c.u*c.way < -17 && c.u*c.way > -24, ahead = world.some(o => o.name !== c.name && Math.abs(dS(o.s, c.s)) < o.hs+c.hw+.4 && (o.d-c.u)*c.way > 0 && (o.d-c.u)*c.way < o.hd+c.hl+4), busy = entering && world.some(o => o.name !== c.name && Math.abs(dS(o.s, c.s)) < 27 && !o.rock);
+        if (edge >= 46 && c.u*c.way > 0) { c.v = 0; c.timer -= dt; if (c.timer <= 0) { c.way *= -1; c.timer = 5+Math.random()*7; } }
+        else c.v += clamp((ahead || busy ? 0 : c.vm)-c.v, -5*dt, 1.5*dt);
+        c.jam = ahead ? (c.jam||0)+dt : 0; if (c.jam > 8) { c.jam = 0; c.way *= -1; } // blocked: back out the way it came
+        c.u += c.v*c.way*dt;
+      }
+      place(c);
+    }
+    // --- our truck: sense, locate, decide, drive ---
+    localise(dt); lidar(dt); radar(); sonar();
+    const r = project(est.x, est.z, est.s, 25); est.s = r.s; est.d = r.d;
+    for (const [k, o] of S.tracks) { o.s = (o.s+o.vs*dt+N)%N; o.d += o.vd*dt; if (S.t-o.last > (o.rock ? 60 : 1.2) || dS(o.s, est.s) < -35) S.tracks.delete(k); }
+    const me = ego; let vmax = ego.phase === 'toCrusher' ? 8.5 : 11, mode = 'Full speed';
+    const seeV = Math.sqrt(2*1.7*Math.max(4, L.range*.62-8)); if (set.lidar && seeV < vmax) { vmax = seeV; mode = set.dust > .3 ? 'Slow: dust' : 'Slow: short LiDAR range'; }
+    if (!set.lidar) { vmax = 2.4; mode = 'Creep: sonar only'; } else if (!set.sonar && !set.corner) { vmax = Math.min(vmax, 5); mode = 'Reduced: blind ring open'; } else if (!set.sonar || !set.corner) { vmax = Math.min(vmax, 8); mode = !set.sonar ? 'Reduced: no sonar' : 'Reduced: no corner LiDAR'; }
+    if (S.sigma > 2.6) { vmax = Math.min(vmax, 4); mode = 'Slow: unsure of position'; }
+    let stop = ''; if (!set.lidar && !set.sonar) stop = 'Safe stop: truck is blind'; else if (S.sigma > (S.lost ? 3.5 : 5)) stop = 'Safe stop: position lost'; S.lost = stop.includes('lost');
+    if (stop) mode = 'Safe stop';
+    if (mode !== S.mode) { S.mode = mode; log(mode, stop ? 'stop' : ''); }
+    const save = { d: est.d, v: ego.v, hl: ego.hl, hw: ego.hw, commit: ego.commit }, p = plan(save, [...S.tracks.values()].map(o => view(o, est.s, 1)), vmax); ego.commit = save.commit;
+    const busy = ego.phase === 'loading' || ego.phase === 'dumping', st = station(ego, est.s, dt);
+    if (st < p.v) { p.v = st; p.why = busy ? '' : p.why; if (!busy && st < vmax*.8) p.why = `Docking at the ${ego.phase === 'toShovel' ? 'shovel' : 'crusher'}`; }
+    if (ego.phase === 'loading') p.why = `Loading ${Math.round(ego.load*220)} t`; if (ego.phase === 'dumping') p.why = 'Dumping ore';
+    const front = UNITS[1]; let brake = p.hard ? 4 : 2.6;
+    if (set.sonar && front.hit && front.obj && front.r < 2 + ego.v*ego.v/5 && !ego.back) { p.v = 0; brake = 5; p.why = `Sonar brake: ${front.r.toFixed(1)} m ahead`; }
+    // too close to a rock to steer round it: back up, watching the rear sonar
+    ego.stuck = p.blocked && !busy && !stop ? ego.stuck+dt : 0; if (ego.stuck > 1.5 && !ego.back) { ego.back = S.t; log('Too tight to pass. Reversing.'); }
+    if (ego.back) { const rear = Math.min(UNITS[7].r, UNITS[8].r, UNITS[9].r), block = [...S.tracks.values()].some(o => { const g = -dS(o.s, est.s)-o.hs-ego.hl; return g > -2 && g < 8 && Math.abs(o.d-est.d) < o.hd+ego.hw; }), ahead = [...S.tracks.values()].filter(o => o.rock).reduce((m, o) => { const g = dS(o.s, est.s)-o.hs-ego.hl; return g > -2 ? Math.min(m, g) : m; }, 99);
+      if (ahead > 19 || S.t-ego.back > 14 || block || (UNITS[8].obj && rear < 4)) { ego.back = 0; ego.stuck = 0; } else { p.v = -2; p.why = `Reversing, ${rear < RANGE ? rear.toFixed(1)+' m clear behind' : 'clear behind'}`; } }
+    ego.wait = !busy && !stop && Math.abs(ego.v) < .3 && [...S.tracks.values()].some(o => o.rock) ? (ego.wait||0)+dt : Math.max(0, (ego.wait||0)-dt*.3);
+    if (ego.wait > 18) { const k = [...S.tracks.values()].filter(o => o.rock).sort((a, b) => Math.abs(dS(a.s, est.s))-Math.abs(dS(b.s, est.s)))[0]; ego.wait = 0; if (k) { S.rocks = S.rocks.filter(o => o.name !== k.name); S.tracks.delete(k.name); log('Rock reported by radio. Cleared by the dozer.'); } }
+    if (stop) { p.v = 0; p.why = stop; }
+    if (!p.why) p.why = ego.phase === 'toShovel' ? 'Returning empty to the shovel' : 'Hauling ore to the crusher';
+    S.plan = p; S.vmax = vmax;
+    ego.v += clamp(p.v-ego.v, -brake*dt, (ego.v < 0 ? 2 : 1)*dt); if (busy) ego.v = 0;
+    const look = 9 + .9*Math.abs(ego.v), T = pos(est.s+look, est.d + (p.d-est.d)*.85), al = wrapA(Math.atan2(T.x-est.x, T.z-est.z)-est.a); S.aim = T;
+    const want = ego.v < 0 ? clamp(-1.2*wrapA(at(est.s).a-est.a), -.4, .4) : clamp(Math.atan(2*6.5*Math.sin(al)/look), -.6, .6);
+    ego.steer += clamp(want-ego.steer, -.7*dt, .7*dt); ego.w = ego.v/6.5*Math.tan(ego.steer); ego.a = wrapA(ego.a+ego.w*dt); ego.x += Math.sin(ego.a)*ego.v*dt; ego.z += Math.cos(ego.a)*ego.v*dt;
+    const q = project(ego.x, ego.z, ego.s), lim = HALF-ego.hw+.8; ego.s = q.s; ego.d = q.d;
+    if (Math.abs(ego.d) > lim) { const c = pos(ego.s, Math.sign(ego.d)*lim); ego.x = c.x; ego.z = c.z; if (!(S.t-S.bermT < 6)) { S.contacts++; log('Touched the berm', 'stop'); } S.bermT = S.t; }
+    const g = at(ego.s); ego.y = g.y; ego.g = g.g;
+    S.estErr = Math.hypot(est.x-ego.x, est.z-ego.z);
+    for (const o of world) { if (o === egoT) continue; if (Math.abs(dS(o.s, ego.s)) < o.hs+ego.hl-.2 && Math.abs(o.d-ego.d) < o.hd+ego.hw-.2) { const key = 'c'+o.name; if (!(S.t-S[key] < 8)) { S.contacts++; log(`Contact with ${o.rock ? 'a rock' : o.name}`, 'stop'); } S[key] = S.t; if (o.rock) { S.rocks = S.rocks.filter(k => k.name !== o.name); S.tracks.delete(o.name); } } }
+    if (!S.hist.length || S.t-S.hist[S.hist.length-1].t >= .25) { S.hist.push({ t: S.t, g: set.gps ? S.gpsErr : null, e: S.estErr }); if (S.hist.length > 160) S.hist.shift(); }
+  };
+  let rockN = 0;
+  const dropRock = (ahead = 45) => { let s = (ego.s+ahead)%N; if ([SHOVEL, CRUSHER, ...CROSS].some(c => Math.abs(dS(c, s)) < 26)) s = (s+52)%N; if (S.cars.some(c => c.dir && Math.abs(dS(c.s, s)) < 16) || S.rocks.length > 3 || S.rocks.some(r => Math.abs(dS(r.s, s)) < 24)) return false;
+    const w = .8+Math.random()*.9, d = 4+Math.random()*5, p = pos(s, d); S.rocks.push({ name: 'Rock '+(++rockN), rock: true, s, d, x: p.x, y: p.y, z: p.z, a: p.a, hl: w, hw: w, h: w*1.1, t0: S.t }); return true; };
+  reset();
+  return { S, L, step, reset, dropRock, road, N, at, pos, dS, terrain, ground, base, gapAt, posts, structures, SHOVEL, CRUSHER, CROSS, HALF, LANE, SONAR_RANGE: RANGE, SONAR_DEAD: DEAD, LIDARS, SENS, CORNERS, blind, noise, smooth, clamp, lerp };
+})();
