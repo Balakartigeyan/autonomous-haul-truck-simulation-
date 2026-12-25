@@ -12,9 +12,11 @@ const hemi = new T3.HemisphereLight('#cfeaf0', '#8a4630', 1.7), sun = new T3.Dir
 sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); Object.assign(sun.shadow.camera, { left: -55, right: 55, top: 55, bottom: -55, near: 10, far: 260 }); sun.shadow.bias = -.002; sun.shadow.normalBias = .4;
 const mat = (c, o) => new T3.MeshLambertMaterial({ color: c, flatShading: true, ...o });
 const M = { yellow: mat('#ffbe1f'), white: mat('#f3ece4'), dark: mat('#2b2422'), steel: mat('#7d7672'), tyre: mat('#1d1918'), ore: mat('#7c2a1c'), rust: mat('#a94c2e'), blue: mat('#2f8fa3'), rock: mat('#8f4a35'), post: mat('#ffffff', { emissive: '#3fe3e6', emissiveIntensity: .5 }) };
+const WX = S.wx, GREY = new T3.Color('#999994'), MUD = new T3.Color('#6b3a28'), wxC = new T3.Color(), roadM = new T3.MeshLambertMaterial({ vertexColors: true, side: T3.DoubleSide });
+const RN = 420, rain = new T3.LineSegments(new T3.BufferGeometry(), new T3.LineBasicMaterial({ color: '#e6eef0', transparent: true, fog: false, depthWrite: false })); { const p = new Float32Array(RN*6); for (let i = 0; i < RN; i++) { const a = Math.random()*6.283, r = 4+Math.random()*26, y = Math.random()*32-16; p.set([Math.cos(a)*r, y, Math.sin(a)*r, Math.cos(a)*r+.12, y+1.1, Math.sin(a)*r], i*6); } rain.geometry.setAttribute('position', new T3.BufferAttribute(p, 3)); rain.frustumCulled = false; scene.add(rain); }
 const world = new T3.Group(); scene.add(world);
 
-const sky = new T3.Mesh(new T3.SphereGeometry(1100, 24, 12), new T3.ShaderMaterial({ side: T3.BackSide, depthWrite: false, fog: false, vertexShader: 'varying float h;void main(){h=normalize(position).y;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'varying float h;void main(){vec3 a=vec3(.863,.643,.533),b=vec3(.95,.80,.66),c=vec3(.36,.66,.72);gl_FragColor=vec4(mix(mix(a,b,smoothstep(.0,.12,h)),c,smoothstep(.08,.55,h)),1.);}' })); world.add(sky);
+const sky = new T3.Mesh(new T3.SphereGeometry(1100, 24, 12), new T3.ShaderMaterial({ side: T3.BackSide, depthWrite: false, fog: false, uniforms: { g: { value: 0 } }, vertexShader: 'varying float h;void main(){h=normalize(position).y;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'uniform float g;varying float h;void main(){vec3 a=vec3(.863,.643,.533),b=vec3(.95,.80,.66),c=vec3(.36,.66,.72);gl_FragColor=vec4(mix(mix(mix(a,b,smoothstep(.0,.12,h)),c,smoothstep(.08,.55,h)),vec3(.60,.60,.58),g),1.);}' })); world.add(sky);
 
 { // terrain: flat-shaded benches coloured by layer
   const n = 210, size = 860, g = new T3.PlaneGeometry(size, size, n, n).rotateX(-Math.PI/2).translate(0, 0, -95), p = g.attributes.position;
@@ -31,7 +33,7 @@ const sky = new T3.Mesh(new T3.SphereGeometry(1100, 24, 12), new T3.ShaderMateri
   for (let i = 0; i < m; i++) { const s = i*st, g = Sim.gapAt(s); cols.forEach(([d, h]) => { const p = Sim.pos(s, d), A = Math.abs(d); pts.push(p.x, p.y + (A > 13 ? h*g + (A > 14 && A < 18 ? (Sim.noise(s*.7, d)-.5)*.5*g : 0) : h), p.z); c.copy(A > 14 ? k : [9.5, 3.5].includes(A) ? b : a).multiplyScalar(.9+.18*Sim.noise(s/5, d)); C.push(c.r, c.g, c.b); }); }
   const w = cols.length; for (let i = 0; i < m; i++) for (let j = 0; j < w-1; j++) { const A = i*w+j, B = ((i+1)%m)*w+j; idx.push(A, B, A+1, B, B+1, A+1); }
   const g = new T3.BufferGeometry(); g.setAttribute('position', new T3.Float32BufferAttribute(pts, 3)); g.setAttribute('color', new T3.Float32BufferAttribute(C, 3)); g.setIndex(idx); g.computeVertexNormals();
-  const r = new T3.Mesh(g, new T3.MeshLambertMaterial({ vertexColors: true, side: T3.DoubleSide })); r.receiveShadow = true; world.add(r);
+  const r = new T3.Mesh(g, roadM); r.receiveShadow = true; world.add(r);
 }
 const box = (g, m, w, h, l, x, y, z, rx = 0) => { const o = new T3.Mesh(new T3.BoxGeometry(w, h, l), m); o.position.set(x, y, z); o.rotation.x = rx; o.castShadow = true; g.add(o); return o; };
 const cyl = (g, m, r, h, x, y, z, axis, r2 = r, seg = 14) => { const o = new T3.Mesh(new T3.CylinderGeometry(r2, r, h, seg), m); o.position.set(x, y, z); if (axis === 'x') o.rotation.z = Math.PI/2; if (axis === 'z') o.rotation.x = Math.PI/2; o.castShadow = true; g.add(o); return o; };
@@ -121,7 +123,7 @@ const draw = dt => {
   const busy = S.t-S.shovelT < .3 && S.shovelT > 0, ph = busy ? (S.t % 3.4)/3.4 : 0, sw = busy ? Sim.smooth(.1, .4, ph)-Sim.smooth(.6, .95, ph) : 0; house.rotation.y = Math.PI/2 - sw*Math.PI; bucket.rotation.x = .12-sw*.3; bucket.position.y = 6+sw*4.6; bucket.userData.ore.visible = ph > .05 && ph < .5;
   let ci = 0; for (const t of [ego, ...S.cars]) if (t.phase === 'dumping' && t.timer > 1.8 && t.timer < 6.6) for (let i = 0; i < 20 && ci < 40; i++) { const u = (S.t*1.3+i*.137)%1, s = Math.sin(t.a), c = Math.cos(t.a), b = -6-u*2.6, l = (Math.sin(i*7.3))*2.8; chunks.setMatrixAt(ci++, cm.makeTranslation(t.x+s*b+c*l, t.y+3.4-u*u*3.4, t.z+c*b-s*l)); if (i === 0 && Math.random() < .3) puff(t.x-s*8, t.y, t.z-c*8, 1.8); }
   while (ci < 40) chunks.setMatrixAt(ci++, cm.makeTranslation(0, -999, 0)); chunks.instanceMatrix.needsUpdate = true;
-  puffC += dt; if (puffC > .16) { puffC = 0; for (const o of [ego, ...S.cars]) if (o.v > 3 && Math.random() < .3+set.dust*.5 && Math.hypot(o.x-ego.x, o.z-ego.z) < 120) puff(o.x-Math.sin(o.a)*o.hl, o.y, o.z-Math.cos(o.a)*o.hl, .7+set.dust); }
+  puffC += dt; if (puffC > .16) { puffC = 0; for (const o of [ego, ...S.cars]) if (o.v > 3 && Math.random() < .3+WX.dust*.5-WX.wet && Math.hypot(o.x-ego.x, o.z-ego.z) < 120) puff(o.x-Math.sin(o.a)*o.hl, o.y, o.z-Math.cos(o.a)*o.hl, .7+WX.dust); }
   for (const p of puffs) { const u = p.userData; u.t += dt; const f = u.t/2.6; p.visible = f < 1; if (f < 1) { p.scale.setScalar((3+f*9)*u.k); p.position.y += dt*1.1; p.material.opacity = (1-f)*.75; } }
   // sensors
   const rigOn = mode === 'rig'; for (const o of lidMast) { o.userData.y0 ??= o.position.y; o.position.y = o.userData.y0+set.mh-6.2; } truck.userData.pole ||= box(truck, M.dark, .3, 1, .3, 0, 0, 5.2); { const h = set.mh-4.9, q = truck.userData.pole; q.visible = h > .2; q.scale.y = Math.max(.1, h); q.position.y = 4.8+h/2; }
@@ -137,7 +139,9 @@ const draw = dt => {
   const hd = mode === 'above' ? Math.PI : ego.a, A = hd+Math.PI+yaw, cp = Math.cos(pitch), d = dist*(W < H ? 1.12 : 1), rig = mode === 'rig' && sub === 1, sp = SENSORS[pick].at[0], t = rig ? truck.localToWorld(V(sp[1]*.5, pick ? sp[2]+.6 : set.mh, sp[0]*.6)) : V(ego.x, ego.y+3, ego.z), e = V(t.x+Math.sin(A)*cp*d, t.y+Math.sin(pitch)*d, t.z+Math.cos(A)*cp*d); e.y = Math.max(e.y, Sim.ground(e.x, e.z)+3);
   const kf = first ? 1 : 1-Math.exp(-dt*(ptr.size ? 14 : 4)); first = false; eye.lerp(e, kf); look.lerp(t, Math.min(1, kf*2.2)); cam.position.copy(eye); cam.lookAt(look); sky.position.copy(eye);
   sun.position.set(ego.x+70, ego.y+95, ego.z+45); sun.target.position.set(ego.x, ego.y, ego.z);
-  scene.fog.near = Sim.lerp(190, 20, set.dust); scene.fog.far = Sim.lerp(680, 170, set.dust); scene.fog.color.copy(mode === 'sensor' ? NIGHT : DAY);
+  scene.fog.near = Sim.lerp(Sim.lerp(190, 20, WX.dust), 4, WX.fog)*(1-.5*WX.rain); scene.fog.far = Sim.lerp(Sim.lerp(680, 170, WX.dust), 105, WX.fog)*(1-.4*WX.rain); const grey = Math.min(1, WX.rain+WX.fog*1.2); scene.fog.color.copy(mode === 'sensor' ? NIGHT : wxC.copy(DAY).lerp(GREY, grey));
+  sky.material.uniforms.g.value = grey; sun.intensity = 2.6*(1-.75*grey); hemi.intensity = 1.7-.35*grey; roadM.color.setScalar(1-.42*WX.wet).lerp(MUD, WX.mud*.45);
+  rain.visible = WX.rain > .05 && mode !== 'sensor'; if (rain.visible) { rain.position.set(eye.x, eye.y, eye.z); rain.material.opacity = .42*WX.rain; const a = rain.geometry.attributes.position; for (let i = 0; i < RN; i++) { let y = a.getY(i*2)-dt*34; if (y < -16) y += 32; a.setY(i*2, y); a.setY(i*2+1, y+1.1); } a.needsUpdate = true; }
   gl.render(scene, cam);
   { let n = 0; if (rigOn && sub === 1) SENSORS[pick].at.forEach(([f, l, z]) => { v3.copy(truck.localToWorld(V(l, pick ? z : set.mh, f))).project(cam); const p = pins[n++]; p.hidden = v3.z > 1; p.style.background = SENSORS[pick].c; p.style.transform = `translate(${(v3.x+1)/2*W}px,${(1-v3.y)/2*H}px)`; }); for (; n < pins.length; n++) pins[n].hidden = true; }
   tags.forEach((g, i) => { const k = seen[i]; let on = !!k; if (k) { const p = Sim.pos(k.s, k.d); v3.set(p.x, p.y+k.h+1.5, p.z).project(cam); const x = (v3.x+1)/2*W, y = (1-v3.y)/2*H; on = v3.z < 1 && x > 45 && x < W-45 && y > 74 && y < H-66; if (on) { g.textContent = `${k.name}, ${k.dist.toFixed(0)} m`; g.className = 'tag'+(k.src === 'Sonar' ? ' sonar' : ''); g.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`; } } g.hidden = !on; });
@@ -165,10 +169,11 @@ const explain = () => { const r = S.lidarNear || (S.berm && S.berm[0]) || 10, u 
   put('n1', `Now: GPS is ${set.gps ? S.gpsErr.toFixed(1)+' m out' : 'off'}, the truck is ${S.estErr.toFixed(2)} m out`); const t = [...S.tracks.values()].filter(k => S.t-k.last < 1).sort((a, b) => a.dist-b.dist)[0]; put('n2', t ? `Now: ${t.name} at ${t.dist.toFixed(0)} m, moving ${(Math.hypot(t.vs, t.vd)*3.6).toFixed(0)} km/h` : 'Now: nothing nearby'); put('n3', 'Now: '+S.plan.why); put('n4', `Now: ${(ego.v*3.6).toFixed(0)} km/h, wheels at ${(Math.abs(ego.steer)*57.3).toFixed(0)}° ${ego.steer > .02 ? 'left' : ego.steer < -.02 ? 'right' : ''}`.trim()); put('n5', 'Now: '+S.mode); };
 let tab = 0; [0, 1, 2, 3].forEach(i => $('t'+i).onclick = () => { if (i === 3 && mode !== 'rig') { view('rig'); if (sub === 1) aim(); } if (i !== 3 && mode === 'rig') view('chase'); tab = i; [0, 1, 2, 3].forEach(j => { $('t'+j).setAttribute('aria-selected', i === j); $('p'+j).hidden = i !== j; }); });
 const sync = () => { for (const [id, k] of [['sLidar','lidar'],['sSonar','sonar'],['sGps','gps']]) { $(id).setAttribute('aria-pressed', set[k]); $(id).querySelector('small').textContent = set[k] ? 'on' : 'off'; }
-  $('rN').value = set.noise; $('rT').value = set.traffic; $('rD').value = Math.round(set.dust*100); put('oN', set.noise ? `about ${set.noise} m` : 'none'); put('oT', String(set.traffic)); put('oD', set.dust < .15 ? 'clear' : `sight ${Math.round(Math.min(140, Sim.LIDARS[set.type].r) > 26 ? Sim.lerp(Math.min(140, Sim.LIDARS[set.type].r), 26, set.dust) : 26)} m`);
+  $('rN').value = set.noise; $('rT').value = set.traffic; $('rD').value = Math.round(set.dust*100); put('oN', set.noise ? `about ${set.noise} m` : 'none'); put('oT', String(set.traffic)); put('oD', set.weather === 'dry' ? Math.round(set.dust*100)+'%' : 'set by weather'); $('rD').parentElement.style.opacity = set.weather === 'dry' ? 1 : .6;
+  document.querySelectorAll('[data-w]').forEach(b => b.setAttribute('aria-pressed', b.dataset.w === set.weather)); put('wxt', { auto: 'Dry, dusty, rain, mud, then fog, about 4 minutes for a full cycle.', dry: 'Set the dust level with the slider below.', rain: 'Shorter LiDAR range and a wet road.', mud: 'Low grip and dirty LiDAR windows. The washer runs by itself.', fog: 'LiDAR range drops hard. Radar still sees vehicles.' }[set.weather]);
   put('tip', !set.lidar && !set.sonar ? 'Blind. The truck stops and waits.' : !set.lidar ? 'Creeping on sonar. It can only see 6 m, so it crawls. Other trucks may brush past closely.' : !set.sonar ? 'No close-range backup, so it slows down. The corner LiDARs still watch the ring around the truck.' : !set.gps ? 'No GPS. It holds its place from the berms and reflector posts.' : 'All sensors healthy. Try switching LiDAR off.'); };
 for (const [id, k] of [['sLidar','lidar'],['sSonar','sonar'],['sGps','gps']]) $(id).onclick = () => { set[k] = !set[k]; if (k === 'lidar') pp.fill(-999); sync(); };
-$('rN').oninput = e => { set.noise = +e.target.value; sync(); }; $('rT').oninput = e => { set.traffic = +e.target.value; sync(); }; $('rD').oninput = e => { set.dust = e.target.value/100; sync(); };
+$('rN').oninput = e => { set.noise = +e.target.value; sync(); }; $('rT').oninput = e => { set.traffic = +e.target.value; sync(); }; $('rD').oninput = e => { set.dust = e.target.value/100; set.weather = 'dry'; sync(); }; document.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { set.weather = b.dataset.w; sync(); });
 $('rock').onclick = () => { const b = $('rock'), ok = Sim.dropRock(48) || Sim.dropRock(75); b.textContent = ok ? 'Rock dropped' : 'No room, try again'; setTimeout(() => b.textContent = 'Drop a rock ahead', 1300); };
 // ---------- sensor engineering tab ----------
 const esc = s => s, aim = () => { [yaw, pitch, dist] = SENSORS[pick].cam; };
@@ -192,6 +197,9 @@ const TAGS = [ // tag, unit, meaning and limit, value, alarm test
   ['IMU01.YAW_RATE', '°/s', 'Turn rate. Compare with steering', () => (ego.w||0)*57.3, v => Math.abs(v) > 20, 1],
   ['ENC.SPEED', 'km/h', 'Wheel speed', () => ego.v*3.6, v => v > 45, 1],
   ['STR01.ANGLE', '°', 'Steering, left is positive', () => ego.steer*57.3, v => Math.abs(v) > 35, 1],
+  ['RD.GRIP_EST', '', 'Friction estimated from wheel slip. Under 0.35: low grip', () => S.grip, v => v < .35, 2],
+  ['BRK.AVAILABLE', 'm/s²', 'Braking left after grip and slope. Under 1.2: slow down', () => S.canBrake||0, v => v < 1.2, 2],
+  ['LID01.WINDOW_DIRT', '%', 'Estimated window dirt. Washer starts at 55', () => WX.dirt*100, v => v > 55, 0],
   ['PAY.TOTAL_T', 't', 'Sum of four struts. Over 240: overload', () => ego.load*220, v => v > 240, 0],
   ['BED01.ANGLE', '°', 'Tray angle. Above 2 while moving: stop', () => (ego.bed||0)*48.7, v => v > 2 && Math.abs(ego.v) > .5, 0],
   ['DRV.SPEED_LIMIT', 'km/h', 'Limit set by sensor health', () => S.plan.why.startsWith('Safe stop') ? 0 : (S.vmax||0)*3.6, v => v < 15, 0]];
@@ -213,7 +221,8 @@ $('reset').onclick = () => { Sim.reset(); first = true; fix.forEach(m => m.posit
 
 // ---------- loop ----------
 let last = 0, accu = 0, ui = 0, slow = 0, cnt = 0; const frame = (dt, steps) => { for (let i = 0; i < steps; i++) Sim.step(1/30); draw(dt); };
-const refresh = () => { put('why', S.plan.why); put('kmh', String(Math.round(Math.abs(ego.v)*3.6))); if (tab === 0) { monitor(); logs(); } if (tab === 2) explain(); if (tab === 3) engineer(); };
+const gripW = g => g > .5 ? 'good' : g > .35 ? 'reduced' : 'low';
+const refresh = () => { put('why', S.plan.why); put('wx', `${WX.name}, grip ${gripW(S.grip)}${WX.washing > 0 ? ', washing LiDAR' : ''}`); put('kmh', String(Math.round(Math.abs(ego.v)*3.6))); if (tab === 0) { monitor(); logs(); } if (tab === 2) explain(); if (tab === 3) engineer(); };
 const loop = now => { requestAnimationFrame(loop); if (document.hidden) { last = now; return; } const real = (now-last)/1000; last = now; const dt = Math.min(.1, real);
   if (!paused) accu += dt*speed; const n = Math.min(10, Math.floor(accu*30)); accu = Math.min(accu-n/30, .1); frame(paused ? 0 : dt*speed, n);
   if (now-ui > 120) { ui = now; refresh(); }
