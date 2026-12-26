@@ -111,7 +111,7 @@ const Sim = (() => {
     for (const [k, up, down] of [['dust', 6, 5], ['rain', 6, 6], ['fog', 9, 9], ['wet', 10, 22], ['mud', 16, 22]]) { const t = T[k]||0; W[k] = now ? t : W[k] + (t-W[k])*Math.min(1, dt/(t > W[k] ? up : down)); }
     if (now) { W.dirt = 0; W.washing = 0; S.mu = S.grip = friction(); }
     S.mu = friction();
-    // the truck never reads S.mu: it feels grip from wheel slip against ground speed, with delay and noise
+    // the planner uses S.grip, a delayed and noisy copy of S.mu that stands in for a wheel-slip measurement
     if (Math.abs(ego.v) > .5) S.grip = clamp(S.grip + (S.mu-S.grip)*dt/FEEL + .012*Math.sqrt(dt)*gauss(), .1, .8);
     // window dirt builds up, the washer clears it
     W.dirt = Math.min(1, W.dirt + dt*(.014*W.mud + .008*W.dust + .001) * (W.rain > .5 ? .6 : 1)); if (W.washing > 0) { W.washing -= dt; W.dirt = Math.max(0, W.dirt-dt*.25); } else if (W.dirt > .55 && set.lidar) { W.washing = 2.6; log('LiDAR windows dirty. Washer and air knife on.'); }

@@ -6,6 +6,8 @@ It is built for learning and design study: change a sensor, its mounting height 
 
 ![Haul truck in the pit with the live monitor panel](docs/monitor.jpg)
 
+**Want the full detail?** Read the [technical guide](docs/TECHNICAL.md): architecture, every algorithm, the maths, how to modify it and an A to Z of terms.
+
 ## Contents
 
 - [Quick start](#quick-start)
@@ -101,7 +103,7 @@ Published work supports this split between LiDAR and radar. A review of earlier 
 | False returns | Added by dust, fog and rain |
 | Dirty windows | Dirt builds up fastest in mud. A washer and air knife clean them automatically |
 | Road grip | About 0.60 dry, 0.38 wet and 0.27 muddy. These are teaching values, not measurements |
-| Grip estimate | The truck is never told the real grip. It estimates it from wheel slip, with delay and noise |
+| Grip estimate | The truck works from a delayed, noisy value that stands in for a wheel-slip measurement, not from the exact grip |
 | Radar | Still sees vehicles in every condition, but not rocks reliably, so it never raises the speed limit |
 
 ![Rain: wet road and shorter LiDAR range](docs/rain.jpg)
@@ -297,6 +299,7 @@ What the numbers show:
 | `sensors.js` | Sensor register: type, position, wiring, calibration and faults |
 | `view.js` | 3D drawing, camera and control panel |
 | `test/drive.js` | Driving tests without graphics |
+| `docs/TECHNICAL.md` | Full technical guide to the code |
 
 ## References
 
