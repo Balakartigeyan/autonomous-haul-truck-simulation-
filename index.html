@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Driverless mine truck</title>
-<meta name="claude:search" content="A 3D driverless mining simulator that runs on a phone. It includes a sensor engineering tab with LiDAR choice, mounting height, blind-ring calculator, wiring and live signal tags. An unmanned haul truck carries ore from shovel to crusher in an imaginary red open-pit mine, among moving traffic, falling rocks, dust and noisy GPS. Also: autonomous haulage simulation, sensor fusion demo.">
+<meta name="claude:search" content="A 3D driverless mining simulator that runs on a phone. It includes a sensor engineering tab with LiDAR choice, mounting height, blind-ring calculator, wiring and live signal tags. Weather cycles through dust, rain, mud and fog, and changes sensor range and road grip. An unmanned haul truck carries ore from shovel to crusher in an imaginary red open-pit mine, among moving traffic, falling rocks, dust and noisy GPS. Also: autonomous haulage simulation, sensor fusion demo.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@600;700&display=swap">
 <style>
@@ -22,6 +22,7 @@ h2{font:700 20px/1.15 var(--head);margin:0 0 8px}h3{font:600 17px/1.2 var(--head
 #top{position:absolute;left:0;right:0;top:0;padding:max(10px,env(safe-area-inset-top)) 12px 26px;pointer-events:none;background:linear-gradient(#2a120dd9,#2a120d00);text-shadow:0 1px 3px #2a120d}
 #top h1{font:700 20px/1.1 var(--head);margin:0}
 #why{font:600 17px/1.25 Barlow,sans-serif;margin:3px 0 0;color:var(--truck)}
+#wx{margin:3px 0 0;font:500 14px/1.25 Barlow,sans-serif}
 #speed{position:absolute;right:12px;top:max(10px,env(safe-area-inset-top));text-align:right;font:700 38px/.9 var(--head);font-variant-numeric:tabular-nums;text-shadow:0 1px 4px #2a120d;pointer-events:none}
 #speed small{display:block;font:500 13px/1.3 Barlow,sans-serif}
 #views{position:absolute;left:12px;right:12px;bottom:10px;display:flex;gap:6px}
@@ -34,7 +35,7 @@ h2{font:700 20px/1.15 var(--head);margin:0 0 8px}h3{font:600 17px/1.2 var(--head
 <main id="stage" aria-label="3D mine view">
 <div id="load">Digging the pit…</div>
 <canvas id="gl"></canvas><div id="tags" aria-hidden="true"></div><div id="pins" aria-hidden="true"></div>
-<div id="top"><h1>HT-01, no one on board</h1><p id="why" role="status">Starting</p></div>
+<div id="top"><h1>HT-01, no one on board</h1><p id="why" role="status">Starting</p><p id="wx"></p></div>
 <div id="speed"><span id="kmh">0</span><small>km/h</small></div>
 <div id="views"><button data-view="chase" aria-pressed="true">Chase</button><button data-view="above" aria-pressed="false">Above</button><button data-view="sensor" aria-pressed="false">Sensor eye</button><button id="play" class="r">Pause</button></div>
 </main>
@@ -66,12 +67,14 @@ canvas.p{width:100%;display:block;border-radius:10px;background:#1b0b08}
 .sw button[aria-pressed=true]{color:#1b0b08}#sLidar[aria-pressed=true]{background:var(--lidar)}#sSonar[aria-pressed=true]{background:var(--sonar)}#sGps[aria-pressed=true]{background:var(--gps)}
 label{display:grid;grid-template-columns:1fr auto;font-weight:600;margin-top:12px}label output{font-variant-numeric:tabular-nums}
 input[type=range]{grid-column:1/-1;width:100%;height:44px;margin:0;accent-color:var(--truck);font-size:16px}
+.wxs{display:flex;gap:6px;margin-top:6px}.wxs button{flex:1;padding:0 2px}
 .act{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}.act button{flex:1 1 130px}.act .m{background:var(--truck);color:#2a120d}
 </style>
 <div class="tab" id="p1" role="tabpanel" aria-labelledby="t1" hidden>
 <h2>Break a sensor and watch it cope</h2>
 <div class="sw"><button id="sLidar" aria-pressed="true">LiDAR<small>on</small></button><button id="sSonar" aria-pressed="true">Sonar<small>on</small></button><button id="sGps" aria-pressed="true">GPS<small>on</small></button></div>
 <p class="cap" id="tip"></p>
+<h3 style="margin-top:16px">Weather</h3><div class="wxs" id="wxs"><button data-w="auto">Auto</button><button data-w="dry">Dry</button><button data-w="rain">Rain</button><button data-w="mud">Mud</button><button data-w="fog">Fog</button></div><p class="cap" id="wxt"></p>
 <label for="rN">GPS noise<output id="oN"></output><input type="range" id="rN" min="0" max="8" step="0.5"></label>
 <label for="rT">Other driverless machines<output id="oT"></output><input type="range" id="rT" min="0" max="8" step="1"></label>
 <label for="rD">Dust<output id="oD"></output><input type="range" id="rD" min="0" max="100" step="5"></label>
@@ -89,10 +92,10 @@ ol{list-style:none;margin:0 0 18px;padding:0}ol li{padding:10px 0;border-top:1px
 <li><b>Find itself</b>Wheel speed and a gyro carry the position forward. GPS, the berms and the reflector posts correct it. A Kalman filter gives less weight to the noisier source.<div class="now" id="n1"></div></li>
 <li><b>Find everything else</b>LiDAR, radar and sonar hits are grouped into objects. Two sightings give each one a speed and direction.<div class="now" id="n2"></div></li>
 <li><b>Decide</b>Keep left, follow, give way, steer round a rock, or reverse if it is too tight.<div class="now" id="n3"></div></li>
-<li><b>Drive</b>Steer toward a point ahead on the planned path. Never go faster than it can stop within what it sees.<div class="now" id="n4"></div></li>
+<li><b>Drive</b>Steer toward a point ahead on the planned path. Never go faster than it can stop within what it sees, on this slope and with this grip.<div class="now" id="n4"></div></li>
 <li><b>Fail safe</b>No LiDAR means creeping on sonar. No LiDAR and no sonar means a full stop.<div class="now" id="n5"></div></li></ol>
 <h2>What is simplified</h2>
-<p class="cap" style="font-size:15px">The mine is imaginary. The truck steers only from its own estimated position and sensor readings, and never sees the true position. But the simulator tells it which object each laser hit belongs to; a real truck must work that out. LiDAR view angles and dark-target ranges, sonar range and radar view follow published datasheets. To suit a phone it draws 16 of the LiDAR’s beams and caps LiDAR at 140 m and radar at 150 m. Noise values are teaching values.</p>
+<p class="cap" style="font-size:15px">The mine is imaginary. The truck steers only from its own estimated position and sensor readings, and never sees the true position. But the simulator tells it which object each laser hit belongs to; a real truck must work that out. LiDAR view angles and dark-target ranges, sonar range and radar view follow published datasheets. To suit a phone it draws 16 of the LiDAR’s beams and caps LiDAR at 140 m and radar at 150 m. Noise and road grip values are teaching values.</p>
 </div>
 <style>
 .seg{display:flex;gap:6px;margin-bottom:14px}.seg button{flex:1;padding:0 4px}
@@ -115,7 +118,7 @@ a{color:var(--lidar)}
 <label for="rH">Mounting height<output id="oH"></output><input type="range" id="rH" min="4" max="9" step="0.2"></label>
 <label for="rA">Tilt down<output id="oA"></output><input type="range" id="rA" min="0" max="20" step="1"></label>
 <div class="act"><button id="bC"></button><button id="bRd"></button></div>
-<p class="cap" style="font-size:15px">Wide, Medium and Long use Ouster OS0, OS1 and OS2 figures: vertical view, then range. These settings drive the truck. The red ring in the 3D view is the ground the main LiDAR cannot see. Range is on a dark 10% target, which is close to wet ore. Stopping distance assumes 0.5 s reaction and 2.6 m/s² braking on level ground: use your own brake test figures.</p></div>
+<p class="cap" style="font-size:15px">Wide, Medium and Long use Ouster OS0, OS1 and OS2 figures: vertical view, then range. These settings drive the truck. The red ring in the 3D view is the ground the main LiDAR cannot see. Range is on a dark 10% target, which is close to wet ore. Stopping distance assumes 0.5 s reaction and 2.6 m/s² braking on dry, level ground. The Tags tab shows live braking on the real slope and grip. Use your own brake test figures.</p></div>
 <div id="s1" hidden><div class="chips" id="chips"></div><div id="card"></div><dl id="spec"></dl></div>
 <div id="s2" hidden><h2>From sensor to brake</h2><ol class="flow" id="flow"></ol><h2>Sonar loop, live</h2><p class="f" id="ma" style="font:700 21px/1.25 var(--head);margin:0 0 6px"></p><p class="cap" style="margin-bottom:18px">Front centre unit. mA = 4 + 16 × (distance − 0.35) ÷ 5.65</p><h2>Commissioning order</h2><ol id="com"></ol><p class="cap" style="font-size:15px">Base the safety design on ISO 17757:2019, the standard for autonomous earth-moving and mining machines, with a risk assessment for your site. This page is a design aid, not a safety approval.</p></div>
 <div id="s3" hidden><h2>Live signal list</h2><div class="act" style="margin-top:0"><button id="copy">Copy tag list</button></div><div id="tagl"></div></div>
