@@ -6,6 +6,8 @@ It is built for learning and design study: change a sensor, its mounting height 
 
 ![Haul truck in the pit with the live monitor panel](docs/monitor.jpg)
 
+**Want the full detail?** Read the [technical guide](docs/TECHNICAL.md): architecture, every algorithm, the maths, how to modify it and an A to Z of terms.
+
 ## Contents
 
 - [Quick start](#quick-start)
@@ -44,9 +46,15 @@ node test/drive.js 15 4   # the same, repeated 4 times
 | Tab | Use it to |
 |---|---|
 | **Monitor** | Watch LiDAR points, sonar distances, position error and the truck's log |
-| **Controls** | Switch sensors off, change GPS noise, traffic and dust, or drop a rock |
+| **Controls** | Switch sensors off, change weather, GPS noise, traffic and dust, or drop a rock |
 | **Sensors** | Choose and mount the main LiDAR, study each device, its wiring and its live tags |
 | **Guide** | Read how each step works, with live numbers |
+
+![The pit, haul road and pond from above](docs/pit.jpg)
+
+Choose day, sunset or night in **Controls**. Light changes the picture only: LiDAR, radar and sonar make their own signals.
+
+![Night shift with headlights and light towers](docs/night.jpg)
 
 ![What the truck sees through its own sensors](docs/sensor-eye.jpg)
 
@@ -76,7 +84,7 @@ A mine haul road is harder for a machine than a public road:
 | Mixed traffic | Water carts, graders, dozers and light vehicles share the road | Up to 8 other driverless machines |
 | Few landmarks | No lane lines, kerbs or signs to follow | Uses berms and reflector posts |
 | Pit walls | Walls block and reflect satellite signals | GPS error that drifts, set from 0 to 8 m |
-| Dust, rain and mud | Hide targets, coat sensors and reduce grip | Dust only |
+| Dust, rain, mud and fog | Hide targets, coat sensors and reduce grip | Changes by itself, or fixed by you |
 | Steep ramps | Change braking distance, sensor view and position | 35 m climb with grades up to 16% |
 
 ## Weather and dust
@@ -93,11 +101,24 @@ Conditions change within minutes: a dry road gets dusty as traffic builds, the w
 
 Published work supports this split between LiDAR and radar. A review of earlier experiments reports that dust weakens LiDAR far more than radar and can hide objects completely, and that dense fog can cut LiDAR range to about 25 m [[1]](#references). Laboratory tests on two common LiDAR models found both false returns from the dust cloud and fewer points from the real target behind it [[2]](#references). Dust is a big enough problem in mining to have its own public LiDAR dataset [[3]](#references) and dedicated filtering methods [[4]](#references).
 
-**In the simulator:** the dust slider shortens LiDAR range, adds false returns and lowers the speed limit. Radar still sees vehicles. It does not see rocks reliably, so radar alone never raises the speed limit. Rain, mud and changing grip are not simulated yet.
+**In the simulator:** weather cycles through dry, dusty, rain, mud and fog in about four minutes, or you can hold one condition.
+
+| Effect | How it is modelled |
+|---|---|
+| LiDAR range | Cut by dust, fog, rain and dirty windows |
+| False returns | Added by dust, fog and rain |
+| Dirty windows | Dirt builds up fastest in mud. A washer and air knife clean them automatically |
+| Road grip | About 0.60 dry, 0.38 wet and 0.27 muddy. These are teaching values, not measurements |
+| Grip estimate | The truck works from a delayed, noisy value that stands in for a wheel-slip measurement, not from the exact grip |
+| Radar | Still sees vehicles in every condition, but not rocks reliably, so it never raises the speed limit |
+
+![Rain: wet road and shorter LiDAR range](docs/rain.jpg)
+
+![Fog: LiDAR range drops sharply](docs/fog.jpg)
 
 ![Heavy dust: shorter LiDAR range and reduced speed](docs/dust.jpg)
 
-**Rule used for speed:** the truck must be able to stop inside the distance it can currently see, with a margin.
+**Rules used for speed:** the truck must be able to stop inside the distance it can currently see, and within 40 m, using the grip it estimates and the steepest downhill in the next 60 m.
 
 ## Hills, ramps and changing altitude
 
@@ -120,7 +141,7 @@ These are calculated values. Replace the braking rate with a loaded brake test f
 
 **4. GPS height is weaker than GPS position.** Satellites are only overhead, never below, so height error is usually larger. Check it against the mine's terrain model. Convert latitude, longitude and ellipsoid height to the mine grid and the mine's height datum once, in one place. Mixing datums can create height errors of many metres.
 
-**In the simulator:** the road climbs 35 m, the truck pitches with the road and the LiDAR beams tilt with it. The position filter does not estimate height, and the braking model does not yet include gravity.
+**In the simulator:** the road climbs 35 m, the truck pitches with the road and the LiDAR beams tilt with it. Gravity adds to or takes away from braking, and the truck looks 60 m ahead for downhill sections. The position filter does not estimate height yet.
 
 ## How many GPS units
 
@@ -137,7 +158,7 @@ A receiver of this class gives centimetre-level RTK position and about 0.15° he
 
 More GPS units do not fix a blocked sky. Two receivers beside the same pit wall lose the same satellites. As a pit deepens, its walls block more of the signal [[6]](#references), so the better backup is a **different kind** of sensor: LiDAR against berms and reflector posts, wheel speed and a gyro.
 
-**In the simulator:** one GPS position with adjustable, drifting error stands in for the whole receiver. The two antennas are shown on the truck, but their separate signals are not modelled.
+**In the simulator:** one GPS position with adjustable, drifting error stands in for the whole receiver. Heading from the antenna pair is included with about 1° of error. Separate errors for each antenna are not modelled.
 
 ## Sensor set and placement
 
@@ -205,7 +226,7 @@ This section is practical design guidance. Adapt it to the site and the device m
 1. **Detect.** LiDAR, radar and sonar report objects. Each becomes a track with position and speed.
 2. **Predict.** Crossing vehicles are projected a few seconds ahead.
 3. **Choose.** Keep left, follow, give way, move over, steer round a rock, or stop.
-4. **Limit speed.** Never drive faster than the truck can stop within what it sees.
+4. **Limit speed.** Never drive faster than the truck can stop within what it sees, on this slope and with this grip.
 5. **Last defence.** Front sonar brakes for anything directly ahead.
 6. **Recover.** If it is too close to steer round, reverse using the rear sensors. If still blocked, report it for clearing.
 
@@ -227,27 +248,34 @@ This section is practical design guidance. Adapt it to the site and the device m
 
 Output of `node test/drive.js 15 4`: four 15-minute runs per scenario, one hour of simulated driving each. Traffic and rocks are random, so results vary between runs.
 
-| Scenario | Trips | Contacts | Raw GPS error | Fused error, mean | Fused error, max |
-|---|---|---|---|---|---|
-| Normal: GPS noise 3 m, 6 machines | 22 | 0 | 3.1 m | 0.21 m | 0.8 m |
-| GPS noise 8 m, 8 machines | 25 | 0 | 8.4 m | 0.23 m | 0.6 m |
-| GPS off | 24 | 0 | off | 0.23 m | 0.7 m |
-| Heavy dust | 10 | 0 | 3.2 m | 0.41 m | 3.8 m |
-| Heavy dust, radar off | 11 | 0 | 3.2 m | 0.42 m | 4.2 m |
-| Long-range LiDAR (22.5°) | 25 | 0 | 3.2 m | 0.22 m | 0.5 m |
-| Wide LiDAR (90°, 35 m) | 12 | 0 | 3.2 m | 0.49 m | 4.6 m |
-| Sonar off | 21 | 0 | 3.2 m | 0.21 m | 0.6 m |
-| LiDAR off, creep on sonar | 4 | 3 | 3.1 m | 1.04 m | 5.5 m |
-| LiDAR and sonar off | 0 | 0 | 3.2 m | 0.88 m | 2.9 m |
+| Scenario | Trips | Contacts | Slides | Raw GPS error | Fused error, mean | Fused error, max |
+|---|---|---|---|---|---|---|
+| Normal: GPS noise 3 m, 6 machines | 23 | 0 | 0 | 3.2 m | 0.21 m | 0.5 m |
+| GPS noise 8 m, 8 machines | 21 | 0 | 0 | 8.5 m | 0.20 m | 0.5 m |
+| GPS off | 22 | 0 | 0 | off | 0.20 m | 0.5 m |
+| Heavy dust | 8 | 0 | 0 | 3.2 m | 0.41 m | 2.9 m |
+| Heavy dust, radar off | 8 | 0 | 0 | 3.1 m | 0.37 m | 3.0 m |
+| Rain | 20 | 0 | 3 | 3.1 m | 0.19 m | 0.5 m |
+| Mud | 19 | 1 | 7 | 3.2 m | 0.17 m | 0.5 m |
+| Mud, truck assumes dry grip | 21 | 1 | 15 | 3.2 m | 0.19 m | 0.6 m |
+| Fog | 16 | 0 | 0 | 3.2 m | 0.19 m | 1.0 m |
+| Weather changing by itself | 21 | 2 | 6 | 3.2 m | 0.19 m | 0.6 m |
+| Long-range LiDAR (22.5°) | 22 | 0 | 0 | 3.1 m | 0.20 m | 0.5 m |
+| Wide LiDAR (90°, 35 m) | 9 | 0 | 0 | 3.1 m | 0.25 m | 2.7 m |
+| Sonar off | 22 | 0 | 0 | 3.1 m | 0.19 m | 0.5 m |
+| LiDAR off, creep on sonar | 4 | 4 | 0 | 3.1 m | 0.92 m | 3.3 m |
+| LiDAR and sonar off | 0 | 0 | 0 | 3.1 m | 1.03 m | 2.7 m |
 
-"Contacts" counts touches with vehicles, rocks or berms. "Fused error" is how far the truck's own position estimate is from the truth.
+"Contacts" counts touches with vehicles, rocks or berms. "Slides" counts hard braking beyond the available grip. "Fused error" is how far the truck's own position estimate is from the truth.
 
 What the numbers show:
 
 - **GPS noise barely matters while LiDAR works.** Raising GPS error from 3 m to 8 m, or losing GPS, left the mean error near 0.2 m, because the berms and reflector posts hold the truck in place.
-- **Dust costs production.** Trips fell from 22 to 10, because the truck slows to match what it can see. It had no contacts.
-- **Radar gave no measurable gain in dust here.** Speed is limited by rocks that radar cannot see reliably, so its value in this simulator is earlier sight of vehicles, not more trips.
-- **Sonar alone is not enough.** With LiDAR off there were 3 contacts and errors up to 5.5 m. On a real truck, losing all LiDAR should mean a controlled stop, not a long drive on sonar.
+- **Dust costs the most production.** Trips fell from 23 to 8, because the truck slows to match what it can see.
+- **Estimating grip reduces sliding.** In mud, a truck that assumes a dry road slid 15 times. The one that estimates grip slid 7 times, for 2 fewer trips.
+- **Low grip is not fully solved.** Mud had 1 contact and changing weather had 2. Another 18 runs of 15 minutes in the same two conditions had none, so these events are rare but real.
+- **Radar gave no measurable gain in dust here.** Speed is limited by rocks that radar cannot see reliably.
+- **Sonar alone is not enough.** With LiDAR off there were 4 contacts. On a real truck, losing all LiDAR should mean a controlled stop, not a long drive on sonar.
 
 ## Limits
 
@@ -255,17 +283,19 @@ What the numbers show:
 - This is a teaching and design aid, **not** a safety-certified system. Do not use it to approve real equipment.
 - The simulator tells the truck which object each sensor hit belongs to. A real truck must work that out.
 - For speed on phones, it draws 16 LiDAR beams, caps LiDAR at 140 m and limits radar to 150 m.
-- Rain, grip, gravity in braking, height estimation, people on foot and radio delays are not simulated.
+- Grip values are teaching values. Other machines slow down in bad weather but never slide.
+- Trees, buildings, signs, light towers and the pond are decoration. The sensors do not see them, and they stand clear of the road.
+- Height estimation, people on foot and radio delays are not simulated.
 - Product figures come from public datasheets and are examples. Check current datasheets before buying.
 
 ## Roadmap
 
-- [ ] Weather that changes by itself: dust, rain, mud and road grip
-- [ ] Gravity in braking, and slower speed on downhill ramps
-- [ ] Height estimation and two separate GPS antennas
-- [ ] Satellite blockage that depends on pit wall position
-- [ ] Object detection from raw LiDAR points in Python
-- [ ] Safety PLC logic and I/O list
+- [x] Weather that changes by itself: dust, rain, mud, fog and road grip ([#1](../../issues/1))
+- [x] Gravity in braking, and slower speed on downhill ramps ([#2](../../issues/2))
+- [ ] Height estimation and two separate GPS antennas ([#3](../../issues/3))
+- [ ] Satellite blockage that depends on pit wall position ([#4](../../issues/4))
+- [ ] Object detection from raw LiDAR points in Python ([#5](../../issues/5))
+- [ ] Safety PLC logic and I/O list ([#6](../../issues/6))
 
 ## Project files
 
@@ -274,8 +304,10 @@ What the numbers show:
 | `index.html` | Page layout and text |
 | `sim.js` | Road, terrain, sensors, position filter, planner and traffic. No graphics |
 | `sensors.js` | Sensor register: type, position, wiring, calibration and faults |
-| `view.js` | 3D drawing, camera and control panel |
+| `scenery.js` | Ground, road and sky materials, time of day, and the decorative mine site |
+| `view.js` | Machines, camera, lights and control panel |
 | `test/drive.js` | Driving tests without graphics |
+| `docs/TECHNICAL.md` | Full technical guide to the code |
 
 ## References
 
