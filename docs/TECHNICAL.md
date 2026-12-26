@@ -26,7 +26,8 @@ Plain JavaScript with no build step. The simulation never touches the screen, so
 |---|---|---|
 | `sim.js` | Everything that happens: world, sensors, decisions, movement. Creates the global `Sim` | Nothing |
 | `sensors.js` | Text and positions for the Sensors tab: `SENSORS`, `WIRING`, `COMMISSION` | Nothing |
-| `view.js` | 3D scene, camera, control panel, frame loop | three.js, `sim.js`, `sensors.js` |
+| `scenery.js` | Ground, road, water and sky materials, time of day, mesh merging, site buildings and plants | three.js, `sim.js` |
+| `view.js` | Machines, camera, lights, control panel, frame loop | three.js and all the files above |
 | `index.html` | Page layout, styles and fixed text | All of the above |
 | `test/drive.js` | Runs `sim.js` without graphics and prints a results table | Node.js |
 
@@ -473,7 +474,12 @@ stateDiagram-v2
 
 | Part | How it works |
 |---|---|
-| Machines | Built from boxes and cylinders in code. No model files to download |
+| Machines | Built from boxes, cylinders and tyre profiles in code. No model files to download |
+| Fewer objects to draw | `bake` merges all fixed parts of a machine that share a material into one mesh. A frame needs about 100 draw calls |
+| Ground and road | Colour, rock layers, tyre tracks, bumps and puddles are calculated per pixel from one small noise texture made at start |
+| Wet road | `wet` and `mud` from the weather darken the road and grow puddles that reflect the sky colour |
+| Time of day | `TOD` holds day, sunset and night. `sceneLight` blends between them. It never affects the sensors |
+| Scenery | `build` places trees, rocks, pond, buildings, light towers and signs. Decoration only |
 | LiDAR points | A ring buffer of 14,112 points, three turns of history. Only new points are copied each frame |
 | Track boxes | Drawn at the **estimated** position, so filter errors are visible |
 | Pink dots | Raw GPS fixes |
@@ -481,7 +487,7 @@ stateDiagram-v2
 | Sensor eye | Hides the world and shows only what the sensors report |
 | Charts | Redrawn about 8 times a second on 2D canvases |
 
-**Weak phones.** Frame time is averaged over 60 frames. If it passes 34 ms, resolution drops first, then shadows are switched off.
+**Weak phones.** Frame time is averaged over 60 frames. If it passes 34 ms, resolution drops first, then shadows are switched off, then resolution drops once more.
 
 **Hidden tab.** The simulation pauses when the page is not visible.
 

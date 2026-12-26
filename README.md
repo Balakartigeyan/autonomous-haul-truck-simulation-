@@ -50,6 +50,12 @@ node test/drive.js 15 4   # the same, repeated 4 times
 | **Sensors** | Choose and mount the main LiDAR, study each device, its wiring and its live tags |
 | **Guide** | Read how each step works, with live numbers |
 
+![The pit, haul road and pond from above](docs/pit.jpg)
+
+Choose day, sunset or night in **Controls**. Light changes the picture only: LiDAR, radar and sonar make their own signals.
+
+![Night shift with headlights and light towers](docs/night.jpg)
+
 ![What the truck sees through its own sensors](docs/sensor-eye.jpg)
 
 ```mermaid
@@ -278,6 +284,7 @@ What the numbers show:
 - The simulator tells the truck which object each sensor hit belongs to. A real truck must work that out.
 - For speed on phones, it draws 16 LiDAR beams, caps LiDAR at 140 m and limits radar to 150 m.
 - Grip values are teaching values. Other machines slow down in bad weather but never slide.
+- Trees, buildings, signs, light towers and the pond are decoration. The sensors do not see them, and they stand clear of the road.
 - Height estimation, people on foot and radio delays are not simulated.
 - Product figures come from public datasheets and are examples. Check current datasheets before buying.
 
@@ -297,7 +304,8 @@ What the numbers show:
 | `index.html` | Page layout and text |
 | `sim.js` | Road, terrain, sensors, position filter, planner and traffic. No graphics |
 | `sensors.js` | Sensor register: type, position, wiring, calibration and faults |
-| `view.js` | 3D drawing, camera and control panel |
+| `scenery.js` | Ground, road and sky materials, time of day, and the decorative mine site |
+| `view.js` | Machines, camera, lights and control panel |
 | `test/drive.js` | Driving tests without graphics |
 | `docs/TECHNICAL.md` | Full technical guide to the code |
 

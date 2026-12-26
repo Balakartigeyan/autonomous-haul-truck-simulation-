@@ -75,6 +75,7 @@ input[type=range]{grid-column:1/-1;width:100%;height:44px;margin:0;accent-color:
 <div class="sw"><button id="sLidar" aria-pressed="true">LiDAR<small>on</small></button><button id="sSonar" aria-pressed="true">Sonar<small>on</small></button><button id="sGps" aria-pressed="true">GPS<small>on</small></button></div>
 <p class="cap" id="tip"></p>
 <h3 style="margin-top:16px">Weather</h3><div class="wxs" id="wxs"><button data-w="auto">Auto</button><button data-w="dry">Dry</button><button data-w="rain">Rain</button><button data-w="mud">Mud</button><button data-w="fog">Fog</button></div><p class="cap" id="wxt"></p>
+<h3 style="margin-top:16px">Light</h3><div class="wxs"><button data-l="day">Day</button><button data-l="dusk">Sunset</button><button data-l="night">Night</button></div><p class="cap">For looks only. LiDAR, radar and sonar make their own signals, so darkness does not affect them.</p>
 <label for="rN">GPS noise<output id="oN"></output><input type="range" id="rN" min="0" max="8" step="0.5"></label>
 <label for="rT">Other driverless machines<output id="oT"></output><input type="range" id="rT" min="0" max="8" step="1"></label>
 <label for="rD">Dust<output id="oD"></output><input type="range" id="rD" min="0" max="100" step="5"></label>
@@ -128,5 +129,6 @@ a{color:var(--lidar)}
 <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
 <script src="sim.js"></script>
 <script src="sensors.js"></script>
+<script src="scenery.js"></script>
 <script src="view.js"></script>
 </body></html>
