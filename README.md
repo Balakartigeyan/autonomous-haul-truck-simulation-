@@ -6,6 +6,8 @@ It is built for learning and design study: change a sensor, its mounting height 
 
 ![Haul truck in the pit with the live monitor panel](docs/monitor.jpg)
 
+**What happens when something goes wrong?** Read the [operations guide](docs/OPERATIONS.md): breakdowns, control room steps, people and animals on the road, and mud, rain and dust together.
+
 **Want the full detail?** Read the [technical guide](docs/TECHNICAL.md): architecture, every algorithm, the maths, how to modify it and an A to Z of terms.
 
 ## Contents
@@ -19,6 +21,7 @@ It is built for learning and design study: change a sensor, its mounting height 
 - [Sensor set and placement](#sensor-set-and-placement)
 - [Protecting the sensors](#protecting-the-sensors)
 - [Obstacle and collision avoidance](#obstacle-and-collision-avoidance)
+- [Control room, breakdowns and crossings](#control-room-breakdowns-and-crossings)
 - [Test results](#test-results)
 - [Limits](#limits)
 - [Roadmap](#roadmap)
@@ -39,6 +42,8 @@ Run the driving tests without graphics (needs Node.js):
 ```bash
 node test/drive.js        # 15 simulated minutes per scenario
 node test/drive.js 15 4   # the same, repeated 4 times
+node test/breakdown.js    # every breakdown, from alarm to release
+node test/crossing.js 150 # dummies stepping in front of the truck
 ```
 
 ## What the simulator does
@@ -46,6 +51,7 @@ node test/drive.js 15 4   # the same, repeated 4 times
 | Tab | Use it to |
 |---|---|
 | **Monitor** | Watch LiDAR points, sonar distances, position error and the truck's log |
+| **Alarms** | Break something, send a dummy across the road, and work through the alarm as the controller |
 | **Controls** | Switch sensors off, change weather, GPS noise, traffic and dust, or drop a rock |
 | **Sensors** | Choose and mount the main LiDAR, study each device, its wiring and its live tags |
 | **Guide** | Read how each step works, with live numbers |
@@ -244,27 +250,44 @@ This section is practical design guidance. Adapt it to the site and the device m
 - **ISO 17757:2019**, safety of autonomous and semi-autonomous earth-moving and mining machines [[13]](#references)
 - **Safe Mobile Autonomous Mining in Western Australia**, code of practice [[14]](#references)
 
+## Control room, breakdowns and crossings
+
+![A person-sized dummy on the road and the alarm in the control room](docs/crossing.jpg)
+
+| Event | Truck | Control room |
+|---|---|---|
+| Breakdown | Stops, or parks on the next flat place | Acknowledge, lock out, repair, check area, release |
+| Radio lost | Stops by itself | Server raises the alarm after 5 s of silence |
+| Person or child | Stops at once, with every machine within 150 m | Checks cameras, then releases |
+| Animal | Stops at once | Informed. Truck continues when the road is clear |
+| Mud, rain and dust together | Slows, then parks | Releases when the road is safe |
+
+People and animals are test dummies. In a hard test, where a dummy steps out 5 to 40 m ahead and freezes, the truck stopped in time in **78%** of trials on a dry road and **97%** in mud, rain and dust together. It does better in bad weather only because it drives more slowly. Beyond 20 m it nearly always stops. Under 10 m on a dry road it usually cannot.
+
+These are simulator figures, not real-world probabilities. See the [operations guide](docs/OPERATIONS.md) for the full tables, the published evidence and the limits.
+
 ## Test results
 
 Output of `node test/drive.js 15 4`: four 15-minute runs per scenario, one hour of simulated driving each. Traffic and rocks are random, so results vary between runs.
 
 | Scenario | Trips | Contacts | Slides | Raw GPS error | Fused error, mean | Fused error, max |
 |---|---|---|---|---|---|---|
-| Normal: GPS noise 3 m, 6 machines | 23 | 0 | 0 | 3.2 m | 0.21 m | 0.5 m |
-| GPS noise 8 m, 8 machines | 21 | 0 | 0 | 8.5 m | 0.20 m | 0.5 m |
+| Normal: GPS noise 3 m, 6 machines | 23 | 0 | 0 | 3.1 m | 0.21 m | 0.5 m |
+| GPS noise 8 m, 8 machines | 22 | 0 | 0 | 8.3 m | 0.20 m | 0.5 m |
 | GPS off | 22 | 0 | 0 | off | 0.20 m | 0.5 m |
-| Heavy dust | 8 | 0 | 0 | 3.2 m | 0.41 m | 2.9 m |
-| Heavy dust, radar off | 8 | 0 | 0 | 3.1 m | 0.37 m | 3.0 m |
-| Rain | 20 | 0 | 3 | 3.1 m | 0.19 m | 0.5 m |
-| Mud | 19 | 1 | 7 | 3.2 m | 0.17 m | 0.5 m |
-| Mud, truck assumes dry grip | 21 | 1 | 15 | 3.2 m | 0.19 m | 0.6 m |
-| Fog | 16 | 0 | 0 | 3.2 m | 0.19 m | 1.0 m |
-| Weather changing by itself | 21 | 2 | 6 | 3.2 m | 0.19 m | 0.6 m |
-| Long-range LiDAR (22.5°) | 22 | 0 | 0 | 3.1 m | 0.20 m | 0.5 m |
-| Wide LiDAR (90°, 35 m) | 9 | 0 | 0 | 3.1 m | 0.25 m | 2.7 m |
-| Sonar off | 22 | 0 | 0 | 3.1 m | 0.19 m | 0.5 m |
-| LiDAR off, creep on sonar | 4 | 4 | 0 | 3.1 m | 0.92 m | 3.3 m |
-| LiDAR and sonar off | 0 | 0 | 0 | 3.1 m | 1.03 m | 2.7 m |
+| Heavy dust | 8 | 0 | 0 | 3.2 m | 0.46 m | 3.1 m |
+| Heavy dust, radar off | 8 | 0 | 0 | 3.1 m | 0.39 m | 4.6 m |
+| Rain | 21 | 0 | 0 | 3.2 m | 0.20 m | 0.6 m |
+| Mud | 20 | 0 | 1 | 3.2 m | 0.18 m | 0.6 m |
+| Mud, truck assumes dry grip | 23 | 0 | 9 | 3.1 m | 0.20 m | 0.5 m |
+| Fog | 17 | 0 | 0 | 3.2 m | 0.18 m | 0.9 m |
+| Mud, rain and dust together | 0 | 0 | 0 | 3.2 m | 0.08 m | 0.4 m |
+| Weather changing by itself | 20 | 0 | 0 | 3.1 m | 0.19 m | 0.6 m |
+| Long-range LiDAR (22.5°) | 23 | 0 | 0 | 3.2 m | 0.20 m | 0.5 m |
+| Wide LiDAR (90°, 35 m) | 9 | 0 | 0 | 3.2 m | 0.29 m | 2.4 m |
+| Sonar off | 23 | 0 | 0 | 3.2 m | 0.20 m | 0.5 m |
+| LiDAR off, creep on sonar | 4 | 4 | 0 | 3.3 m | 1.01 m | 3.6 m |
+| LiDAR and sonar off | 0 | 0 | 0 | 3.1 m | 0.96 m | 2.9 m |
 
 "Contacts" counts touches with vehicles, rocks or berms. "Slides" counts hard braking beyond the available grip. "Fused error" is how far the truck's own position estimate is from the truth.
 
@@ -272,8 +295,9 @@ What the numbers show:
 
 - **GPS noise barely matters while LiDAR works.** Raising GPS error from 3 m to 8 m, or losing GPS, left the mean error near 0.2 m, because the berms and reflector posts hold the truck in place.
 - **Dust costs the most production.** Trips fell from 23 to 8, because the truck slows to match what it can see.
-- **Estimating grip reduces sliding.** In mud, a truck that assumes a dry road slid 15 times. The one that estimates grip slid 7 times, for 2 fewer trips.
-- **Low grip is not fully solved.** Mud had 1 contact and changing weather had 2. Another 18 runs of 15 minutes in the same two conditions had none, so these events are rare but real.
+- **Estimating grip reduces sliding.** In mud, a truck that assumes a dry road slid 9 times. The one that estimates grip slid once, for 3 fewer trips.
+- **No contacts while LiDAR worked.** Earlier versions had a few in rain, mud and changing weather. One cause was found: vehicles that moved over for each other steered back while still side by side. Rare contacts are still possible.
+- **Mud, rain and dust together stop haulage.** The truck parks and waits, so it makes no trips. That is the intended result.
 - **Radar gave no measurable gain in dust here.** Speed is limited by rocks that radar cannot see reliably.
 - **Sonar alone is not enough.** With LiDAR off there were 4 contacts. On a real truck, losing all LiDAR should mean a controlled stop, not a long drive on sonar.
 
@@ -285,7 +309,8 @@ What the numbers show:
 - For speed on phones, it draws 16 LiDAR beams, caps LiDAR at 140 m and limits radar to 150 m.
 - Grip values are teaching values. Other machines slow down in bad weather but never slide.
 - Trees, buildings, signs, light towers and the pond are decoration. The sensors do not see them, and they stand clear of the road.
-- Height estimation, people on foot and radio delays are not simulated.
+- Height estimation and radio delays are not simulated. Dummies stand in for people and are recognised far more easily than real people.
+- Radar and thermal detection figures are assumptions. Controller and repair times are fixed and shorter than real ones.
 - Product figures come from public datasheets and are examples. Check current datasheets before buying.
 
 ## Roadmap
@@ -305,8 +330,11 @@ What the numbers show:
 | `sim.js` | Road, terrain, sensors, position filter, planner and traffic. No graphics |
 | `sensors.js` | Sensor register: type, position, wiring, calibration and faults |
 | `scenery.js` | Ground, road and sky materials, time of day, and the decorative mine site |
+| `room.js` | Alarms tab: truck state, controller steps and test buttons |
 | `view.js` | Machines, camera, lights and control panel |
 | `test/drive.js` | Driving tests without graphics |
+| `test/crossing.js`, `test/breakdown.js` | Tests for dummies on the road and for breakdowns |
+| `docs/OPERATIONS.md` | Breakdowns, crossings, combined weather and real-world evidence |
 | `docs/TECHNICAL.md` | Full technical guide to the code |
 
 ## References

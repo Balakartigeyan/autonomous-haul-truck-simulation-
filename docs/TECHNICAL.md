@@ -26,6 +26,7 @@ Plain JavaScript with no build step. The simulation never touches the screen, so
 |---|---|---|
 | `sim.js` | Everything that happens: world, sensors, decisions, movement. Creates the global `Sim` | Nothing |
 | `sensors.js` | Text and positions for the Sensors tab: `SENSORS`, `WIRING`, `COMMISSION` | Nothing |
+| `room.js` | Alarms tab. Reads `S.alarms` and `S.ops`, calls `advance`, `breakdown` and `cross` | `sim.js` |
 | `scenery.js` | Ground, road, water and sky materials, time of day, mesh merging, site buildings and plants | three.js, `sim.js` |
 | `view.js` | Machines, camera, lights, control panel, frame loop | three.js and all the files above |
 | `index.html` | Page layout, styles and fixed text | All of the above |
@@ -429,7 +430,9 @@ The gap between 5 m and 3.5 m is deliberate. It stops the truck from switching b
 
 | Trigger | Action |
 |---|---|
-| Front sonar sees an object inside braking distance + 2 m | Brake at up to 5 m/s² |
+| Front sonar sees an object inside braking distance + 2 m | Brake at up to 5 m/s², or 2.6 m/s² for a person or animal, which is the assumed limit of a loaded truck |
+| Person, animal or unknown moving object on the road | Stop and hold. See the [operations guide](OPERATIONS.md) |
+| Breakdown or lost radio | Stop or park, and hold until released |
 | Stopped too close to a rock to steer round | Reverse at 2 m/s, for up to 14 s |
 | Stopped near a rock for about 18 s | Report by radio, and the rock is cleared |
 
@@ -500,11 +503,15 @@ stateDiagram-v2
 | `lidar`, `sonar`, `gps`, `radar`, `corner` | `true` | Sensor switches |
 | `noise` | 3 | GPS noise in metres, 0 to 8 |
 | `traffic` | 6 | Number of other machines, 0 to 8 |
-| `weather` | `'auto'` | `auto`, `dry`, `rain`, `mud` or `fog` |
+| `weather` | `'auto'` | `auto`, `dry`, `rain`, `mud`, `fog` or `storm` (mud, rain and dust together) |
 | `dust` | 0.1 | Dust level, used when weather is `dry` |
 | `type` | `'OS1'` | Main LiDAR: `OS0`, `OS1` or `OS2` |
 | `mh`, `tilt` | 7.4, 0 | LiDAR height in metres, tilt down in degrees |
 | `gripAware` | `true` | `false` makes the truck assume a dry road. For testing |
+| `thermal` | `true` | Thermal cameras |
+| `tarp` | `true` | Park when the weather trigger goes red |
+| `autoRoom` | `true` | Alarms are answered automatically. `false` means you are the controller |
+| `miss` | 0 | Share of dummy detections thrown away, 0 to 1. For testing |
 
 ### State, `Sim.S`
 
@@ -518,6 +525,9 @@ stateDiagram-v2
 | `mu`, `grip`, `canBrake` | True grip, estimated grip, braking available now |
 | `wx` | Weather values |
 | `contacts`, `slides`, `tonnes` | Counters |
+| `ops` | `AUTO`, `HORN`, `STOPPING`, `PAUSED` or `LOCKED` |
+| `alarms`, `fault`, `hold` | Alarm list, active breakdown, and why the truck is held |
+| `dummies`, `hits` | Test dummies, and dummies struck |
 | `log`, `hist` | Event log, error history for the chart |
 
 ### Functions on `Sim`
@@ -527,6 +537,9 @@ stateDiagram-v2
 | `step(dt)` | Advance the world |
 | `reset()` | Start over. Keeps the settings |
 | `dropRock(ahead)` | Drop a rock. Returns `false` if there is no safe place |
+| `cross(kind, ahead)` | Send a dummy across: `adult`, `child`, `dog` or `cow` |
+| `breakdown(key)` | Start a breakdown: `tyre`, `engine`, `brake`, `steer`, `fire` or `radio` |
+| `can(alarm, step)`, `advance(alarm)` | Check whether a controller step is allowed, and do it |
 | `blind()` | Hidden-ground geometry for the current LiDAR |
 | `ground(x, z)`, `at(s)`, `pos(s, d)`, `dS(a, b)` | World and road lookups |
 
@@ -606,6 +619,8 @@ Change one value at a time and run the tests before and after.
 node test/drive.js            # all scenarios, 15 simulated minutes each
 node test/drive.js 15 4       # four repeats
 node test/drive.js 15 4 mud   # only scenarios containing "mud"
+node test/breakdown.js 40     # each breakdown 40 times
+node test/crossing.js 150     # 150 dummies per condition
 ```
 
 | Column | Meaning | Good sign |
@@ -645,7 +660,7 @@ What it is **not** told: its true ground position and heading. Those are used on
 
 | Weakness | Effect |
 |---|---|
-| Rare contacts in mud and changing weather | 3 in the main test set, with the cause not yet found |
+| Rare contacts | None in the latest driving tests with LiDAR on, and 1 in 240 breakdowns. A main cause, returning to the lane while still beside an oncoming vehicle, is fixed |
 | Dense code style | Quick to load, but harder to read. Long functions such as `step` should be split |
 | Fixed numbers inside functions | Tuning means searching for them. A settings block would help |
 | Random numbers cannot be repeated | A rare failure cannot be replayed exactly. A seeded generator would fix this |

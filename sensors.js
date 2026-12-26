@@ -48,7 +48,13 @@ const SENSORS = [
    type: 'Typical class: pressure transmitters on the four suspension struts, and an angle sensor at the tray hinge.',
    why: 'All four struts, so uneven loading shows as well as total weight.',
    io: '4–20 mA for pressure. CAN or 4–20 mA for angle.', pwr: '24 V DC loop.', env: 'Shock loads from the shovel. Use snubbers on the pressure ports.',
-   cal: 'Compare with a weighbridge, empty and loaded.', fault: 'A strut stays flat while the others move, or tray angle shows up while driving.', act: 'No drive command until the tray reads down.' }];
+   cal: 'Compare with a weighbridge, empty and loaded.', fault: 'A strut stays flat while the others move, or tray angle shows up while driving.', act: 'No drive command until the tray reads down.' },
+ { id: 'CAM-01, 02', name: 'Thermal cameras', c: '#ff8f7a', at: [[5.95,1.2,5.25],[5.95,-1.2,5.25]], cam: [2.6,.3,17], qty: 2,
+   job: 'Sees body heat, so it finds people and animals at night and tells them apart from rocks.',
+   type: 'Typical class: long-wave infrared camera (8 to 14 µm) with object recognition. Here it reaches 80 m in clear air, which is an assumption.',
+   why: 'On the front deck, looking ahead with 70° of view. Two units, so one dirty lens does not blind it.',
+   io: 'Ethernet video on the same clock as the LiDAR.', pwr: '24 V DC, a few watts, more with the window heater on.', env: 'Needs a special infrared window. Ordinary glass blocks the heat signal.',
+   cal: 'Line it up with LiDAR using a heated target.', fault: 'Picture frozen, washed out, or no warm objects when LiDAR sees one.', act: 'Alarm. Every moving object is then treated as a person.' }];
 const WIRING = [
  ['Sensors', 'LiDAR and GNSS on Ethernet, radar on automotive Ethernet, sonar and payload on 4–20 mA, wheels on pulse inputs.', '#3fe3e6'],
  ['Clock', 'GNSS sets one PTP clock. Every reading carries its own time stamp. At 40 km/h, a 100 ms error puts an object 1.1 m out of place.', '#ff7fb0'],

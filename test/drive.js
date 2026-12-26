@@ -3,7 +3,7 @@
 const fs = require('fs'), path = require('path');
 const Sim = new Function(fs.readFileSync(path.join(__dirname, '..', 'sim.js'), 'utf8') + ';return Sim')(), { S } = Sim;
 const minutes = +process.argv[2] || 15, repeats = +process.argv[3] || 1, only = (process.argv[4] || '').toLowerCase();
-const BASE = { lidar: true, sonar: true, gps: true, noise: 3, traffic: 6, dust: .1, type: 'OS1', mh: 7.4, tilt: 0, corner: true, radar: true, weather: 'dry', gripAware: true };
+const BASE = { lidar: true, sonar: true, gps: true, noise: 3, traffic: 6, dust: .1, type: 'OS1', mh: 7.4, tilt: 0, corner: true, radar: true, weather: 'dry', gripAware: true, thermal: true, tarp: true, autoRoom: true, miss: 0 };
 const SCENARIOS = [
   ['Normal: GPS noise 3 m, 6 machines', {}],
   ['GPS noise 8 m, 8 machines', { noise: 8, traffic: 8 }],
@@ -14,6 +14,7 @@ const SCENARIOS = [
   ['Mud', { weather: 'mud' }],
   ['Mud, truck assumes dry grip', { weather: 'mud', gripAware: false }],
   ['Fog', { weather: 'fog' }],
+  ['Mud, rain and dust together', { weather: 'storm' }],
   ['Weather changing by itself', { weather: 'auto' }],
   ['Long-range LiDAR (22.5°)', { type: 'OS2' }],
   ['Wide LiDAR (90°, 35 m)', { type: 'OS0' }],
