@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Haul truck health twin</title>
+<meta name="claude:search" content="A 3D see-through driverless mining truck that runs on a phone. It hauls ore up a ramp while engine, gearbox, brakes, final drives, struts and tyres glow by temperature. Start a hidden fault and watch a digital twin catch it before the normal alarm limit. A case study built on published Cat 793 figures. Also: predictive maintenance demo, condition monitoring simulator, haul cycle model.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@600;700&display=swap">
+<style>
+/* X-ray of a machine at dusk: deep teal ground, pale steel body, heat colours carry the meaning */
+:root{color-scheme:dark;--bg:#06282b;--panel:#0a3438;--line:#1e5257;--ink:#f0fbf8;--dim:#a5cfca;--ok:#56d8c0;--warm:#ffc24b;--hot:#ff6a4d;--head:"Barlow Semi Condensed","Arial Narrow",sans-serif}
+*{box-sizing:border-box;min-width:0}html,body{height:100%;margin:0;overflow:hidden}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,system-ui,sans-serif;display:grid;grid-template-rows:minmax(0,47fr) minmax(0,53fr)}
+button{font:600 15px/1.15 Barlow,system-ui,sans-serif;color:var(--ink);background:#15484d;border:0;border-radius:10px;min-height:44px;padding:0 13px;cursor:pointer;touch-action:manipulation}
+button[aria-pressed=true],button[aria-selected=true]{background:var(--ink);color:#06282b}button:disabled{opacity:.45}
+:focus-visible{outline:3px solid var(--warm);outline-offset:2px}
+h2{font:700 21px/1.15 var(--head);margin:22px 0 8px}h2:first-child{margin-top:2px}h3{font:600 17px/1.2 var(--head);margin:0 0 3px}p{margin:0 0 10px}a{color:var(--ok)}
+@media(min-width:860px){body{grid-template:minmax(0,1fr)/minmax(0,1fr) 430px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+#stage{position:relative;overflow:hidden;background:linear-gradient(#0c4a4e,#d98a5b)}#gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#top{position:absolute;inset:0 0 auto;padding:max(10px,env(safe-area-inset-top)) 12px 24px;pointer-events:none;background:linear-gradient(#06282be0,#06282b00)}
+#top h1{font:700 20px/1.1 var(--head);margin:0}#what{font:600 16px/1.25 Barlow,sans-serif;margin:3px 90px 0 0;color:var(--warm)}#clock{margin:2px 0 0;font-size:14px}
+#spd{position:absolute;right:12px;top:max(10px,env(safe-area-inset-top));text-align:right;font:700 36px/.9 var(--head);font-variant-numeric:tabular-nums;pointer-events:none}#spd small{display:block;font:500 13px/1.35 Barlow,sans-serif}
+#bar{position:absolute;left:12px;right:12px;bottom:10px;display:flex;gap:6px}#bar button{background:#06282bd9;padding:0 11px}#bar button[aria-pressed=true]{background:var(--ink)}#bar .r{margin-left:auto}
+.pin{position:absolute;left:0;top:0;font:600 13px/1 Barlow,sans-serif;padding:4px 7px;border-radius:6px;background:#06282be0;white-space:nowrap;pointer-events:none}.pin.bad{background:var(--hot);color:#2a0903}
+#load{position:absolute;inset:0;display:grid;place-items:center;text-align:center;font-weight:600;padding:70px 24px}
+</style>
+<main id="stage" aria-label="3D truck view"><div id="load">Building the truck…</div><canvas id="gl"></canvas><div id="pins" aria-hidden="true"></div>
+<div id="top"><h1>HT-02, no one on board</h1><p id="what" role="status">Starting</p><p id="clock"></p></div>
+<div id="spd"><span id="kmh">0</span><small>km/h</small><small id="gear"></small></div>
+<div id="bar"><button id="xray" aria-pressed="true">X-ray</button><button data-sp="1" aria-pressed="true">1×</button><button data-sp="60" aria-pressed="false">60×</button><button data-sp="600" aria-pressed="false">600×</button><button id="play" class="r">Pause</button></div></main>
+<style>
+#panel{background:var(--panel);display:grid;grid-template-rows:auto minmax(0,1fr)}#tabs{display:flex;gap:6px;padding:10px 12px 8px}#tabs button{flex:1 1 auto;padding:0 5px;font-size:14px}#tabs .hot{background:var(--hot);color:#2a0903}
+.tab{overflow-y:auto;padding:6px 16px max(24px,env(safe-area-inset-bottom));overscroll-behavior:contain}.tab[hidden]{display:none}
+.kp{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px;margin-bottom:14px}.kp b{display:block;font:700 26px/1 var(--head);font-variant-numeric:tabular-nums}.kp span{font-size:13px;line-height:1.25;display:block;color:var(--dim);margin-top:3px}
+.cap{font-size:14px;line-height:1.4;color:var(--dim);margin:6px 0 12px}canvas.p{width:100%;display:block;border-radius:10px;background:#062427}
+#state{border-radius:12px;padding:12px 14px;margin-bottom:12px;background:#0f4a46}#state.warn{background:#6b4a08}#state.bad{background:#7a2413}#state p{margin:0}#state div{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}#state div:empty{display:none}#state button{background:var(--ink);color:#06282b}
+.sg{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;width:100%;text-align:left;background:none;border-top:1px solid var(--line);border-radius:0;padding:9px 0;align-items:center;font-weight:500}.sg b{font:700 19px/1 var(--head);font-variant-numeric:tabular-nums;text-align:right}.sg small{font-size:13px;color:var(--dim)}.sg i{grid-column:1/-1;height:6px;border-radius:3px;background:#0a2a2d;position:relative;overflow:hidden}.sg i::after{content:"";position:absolute;inset:0 auto 0 0;width:var(--w);background:var(--c);border-radius:3px}
+.ch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 14px}.ch button{padding:6px 8px}
+label{display:block;margin:0 0 14px;font-weight:500}label output{float:right;font-variant-numeric:tabular-nums;color:var(--ok)}input[type=range]{width:100%;height:32px;margin:2px 0 0;accent-color:var(--ok);display:block}
+.cmp{display:grid;grid-template-columns:62px minmax(0,1fr);gap:8px 10px;align-items:center;margin:0 0 12px}.cmp i{display:block;height:26px;border-radius:5px;background:#1f5d62;width:var(--w);font:600 14px/26px Barlow,sans-serif;padding-left:6px;white-space:nowrap;min-width:46px}.cmp .me{background:var(--warm);color:#2b1a00}
+dl{margin:0 0 14px}dl div{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:10px;border-top:1px solid var(--line);padding:7px 0}dt{color:var(--dim)}dd{margin:0;font-weight:600}
+#log{list-style:none;margin:0;padding:0;font-size:15px}#log li{display:grid;grid-template-columns:62px 1fr;border-top:1px solid var(--line);padding:6px 0}#log time{color:var(--dim)}ol,ul{padding-left:20px;margin:0 0 12px}li{margin-bottom:5px}
+</style>
+<section id="panel" aria-label="Truck health"><div id="tabs" role="tablist"><button role="tab" id="t0" aria-controls="p0" aria-selected="true">Health</button><button role="tab" id="t1" aria-controls="p1" aria-selected="false">Faults</button><button role="tab" id="t2" aria-controls="p2" aria-selected="false">Haul</button><button role="tab" id="t3" aria-controls="p3" aria-selected="false">Why 793</button><button role="tab" id="t4" aria-controls="p4" aria-selected="false">Guide</button></div>
+<div class="tab" id="p0" role="tabpanel" aria-labelledby="t0"><div id="state" role="status"><h3 id="sH"></h3><p id="sP"></p><div id="sB"></div></div>
+<h3 id="cH">Engine coolant</h3><canvas class="p" id="cv" height="150" role="img" aria-label="Measured value against the value the twin expects"></canvas><p class="cap" id="cC"></p>
+<div id="sigs"></div></div>
+<div class="tab" id="p1" role="tabpanel" aria-labelledby="t1" hidden><h2>Start a hidden fault</h2><p id="fT">It grows slowly, like the real thing. Then see who notices first.</p><div class="ch" id="fB"></div>
+<button id="skip" style="width:100%;background:var(--ok);color:#06282b">Skip ahead until something happens</button><p class="cap" id="skT"></p>
+<h2>Who decides</h2><div class="ch" id="pB"></div><p class="cap" id="pT"></p>
+<label>Hours from first damage to failure <output id="oGrow"></output><input type="range" id="rGrow" min="12" max="96" step="6"></label>
+<h2>Event log</h2><ul id="log"></ul></div>
+<div class="tab" id="p2" role="tabpanel" aria-labelledby="t2" hidden><div class="kp" id="kp"></div>
+<h2>Change the job</h2><label>Ramp steepness <output id="oGrade"></output><input type="range" id="rGrade" min="4" max="12" step="1"></label><label>Road softness (rolling resistance) <output id="oRr"></output><input type="range" id="rRr" min="1" max="8" step=".5"></label><label>Load target <output id="oPay"></output><input type="range" id="rPay" min="60" max="120" step="5"></label><label>Air temperature <output id="oAmb"></output><input type="range" id="rAmb" min="10" max="48" step="1"></label>
+<h3>Tyre compound</h3><div class="ch" id="tB"></div><p class="cap" id="tT"></p></div>
+<div class="tab" id="p3" role="tabpanel" aria-labelledby="t3" hidden><h2>Why the Cat 793</h2>
+<div class="cmp" id="cmp"></div><p class="cap">Rated payload in tonnes, from Caterpillar and dealer pages.</p>
+<ol><li><b>It can be driverless from the factory.</b> Caterpillar’s own autonomous haulage system is an option.</li><li><b>Its data is public.</b> All six gear speeds, weights, tank sizes and axle loads are published, so the model can be checked.</li><li><b>It has more to monitor.</b> A mechanical gearbox, torque converter, drive shaft and oil-cooled brakes give clear temperature signals. The 794 AC and 798 AC are electric drive.</li><li><b>It is close to the first simulator’s truck</b>, so the two projects fit together.</li></ol>
+<p><b>When another truck wins:</b> for very deep pits or the most tonnes per trip, the 797F or 798 AC carries over half as much again.</p>
+<h2>Published figures used</h2><dl id="spec"></dl><p class="cap" id="chk"></p>
+<p class="cap">Independent study project. Not made, checked or approved by Caterpillar. The 3D truck is a generic shape, not a copy of the 793. Length, wheelbase and tyre width follow the older 793F, because the new page does not list them.</p></div>
+<div class="tab" id="p4" role="tabpanel" aria-labelledby="t4" hidden><h2>How it works</h2>
+<ol><li><b>Two trucks run at once.</b> One is the real truck. The other is its healthy twin, a calculation only.</li><li><b>They do the same work:</b> same load, speed, slope and air temperature.</li><li><b>For the first 12 hours the twin learns</b> what is normal for this one truck.</li><li><b>After that, any lasting gap is a clue.</b> If the brake is 6° hotter than the twin expects, something changed.</li></ol>
+<h2>Why not just use alarm limits?</h2><p>A fixed limit must sit above the hottest normal day. So a fault can hide below it for a long time. The twin knows that 95° is normal on a loaded climb and wrong on a flat road.</p>
+<h2>Test results</h2><div id="res"></div>
+<h2>The formulas</h2><ul><li><b>Force needed</b> = weight × (slope + rolling resistance)</li><li><b>Speed on a ramp</b> = engine power × drive efficiency ÷ force</li><li><b>Brake heat</b> = weight × slope × speed, going down</li><li><b>Temperature</b> rises by (heat in − heat out) ÷ heat capacity</li><li><b>Tyre work rate (TKPH)</b> = mean tyre load in tonnes × mean speed in km/h</li></ul>
+<h2>What is assumed</h2><ul><li>Cooling rates, heat capacities, sensor noise, alarm limits, fault growth and repair times are estimates, not Caterpillar data.</li><li>Only one fault grows at a time. Real trucks have several, plus bad sensors.</li><li>The twin uses the same equations as the truck, with different constants. A real twin would fit less well, so real warnings would come later.</li><li>Tyre ratings are one maker’s example for size 40.00R57. A full 793 puts about 67 t on each tyre, so the tyre maker must confirm the size and pressure.</li></ul>
+<h2>Sources</h2><ul id="src"></ul></div></section>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script src="machine.js"></script>
+<script src="view.js"></script>
+</body></html>

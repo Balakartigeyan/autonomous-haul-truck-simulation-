@@ -183,7 +183,7 @@ const ctx = c => { const w = c.clientWidth, h = +c.dataset.h || (c.dataset.h = c
 const FN = '13px Barlow, sans-serif', put = (i, t) => { const e = $(i); if (e.textContent !== t) e.textContent = t; };
 const body = (x, cx, cy, k) => { x.fillStyle = '#ffc52e'; x.fillRect(cx-3.75*k, cy-6.5*k, 7.5*k, 13*k); };
 const monitor = () => {
-  put('kG', set.gps ? S.gpsErr.toFixed(1)+' m' : 'off'); put('kE', S.estErr.toFixed(2)+' m'); put('kT', S.tonnes.toLocaleString('en')+' t'); put('kC', `ore moved, ${S.contacts} contact${S.contacts === 1 ? '' : 's'}`); put('lr', L.range.toFixed(0));
+  put('kG', set.gps ? S.gpsErr.toFixed(1)+' m' : 'off'); put('kGs', set.gps ? `raw GPS error, ${S.fix || 'good'} fix, ${Math.round(100*(S.sky ?? 1))}% sky` : 'raw GPS error'); put('kE', S.estErr.toFixed(2)+' m'); put('kT', S.tonnes.toLocaleString('en')+' t'); put('kC', `ore moved, ${S.contacts} contact${S.contacts === 1 ? '' : 's'}`); put('lr', L.range.toFixed(0));
   { const [x, w, h] = ctx($('cL')), k = h*.46/45, cx = w/2, cy = h*.62; x.strokeStyle = '#4a2a22'; for (const r of [15, 30, 45, 60]) { x.beginPath(); x.arc(cx, cy, r*k, 0, 7); x.stroke(); }
     if (set.lidar) { const n = Math.min(L.n, L.PER), col = ['', '#236d73', '#8fb4ff', '#ffe14d', '#8d776d', '#3fe3e6']; for (let q = L.n-n; q < L.n; q++) { const i = q%L.CAP, t = L.kind[i]; if (!t || (t === 1 && q%2)) continue; x.fillStyle = col[t]; const s = t === 3 ? 2.4 : 1.5; x.fillRect(cx-L.local[i*2+1]*k, cy-L.local[i*2]*k, s, s); } x.strokeStyle = '#3fe3e6'; x.beginPath(); x.moveTo(cx, cy); x.lineTo(cx-Math.sin(L.angle)*200, cy-Math.cos(L.angle)*200); x.stroke(); }
     else { x.fillStyle = '#ffb3a1'; x.font = FN; x.textAlign = 'center'; x.fillText('LiDAR is off', cx, 24); } body(x, cx, cy, k); }
@@ -224,6 +224,8 @@ const TAGS = [ // tag, unit, meaning and limit, value, alarm test
   ['SON02.CURRENT', 'mA', 'Front centre sonar. Under 3.6 or over 21: device fault', () => mA(S.sonar[1]), v => v < 3.6 || v > 21, 1],
   ['SON.CLOSEST_M', 'm', 'Shortest of 10 units. Under 1.0: stop', () => set.sonar ? Math.min(...S.sonar.map(u => u.r)) : 0, v => v < 1, 2],
   ['GNS01.JUMP_M', 'm', 'GPS against fused position. Over 10: GPS set aside', () => S.gpsFix ? Math.hypot(S.gpsFix.x-est.x, S.gpsFix.z-est.z) : 0, v => v > 10 || !set.gps, 1],
+  ['GNS01.SKY_PCT', '%', 'Sky not hidden by pit walls. Under 85: fixes start to drop', () => 100*(S.sky ?? 1), v => v < 85, 0],
+  ['NAV.HEIGHT_ERR_M', 'm', 'Estimated height against the true height. Known only in a simulator', () => S.hErr || 0, v => v > 2, 2],
   ['NAV.SIGMA_M', 'm', 'Position uncertainty. Over 2.6: slow. Over 5: stop', () => S.sigma, v => v > 2.6, 2],
   ['IMU01.YAW_RATE', '°/s', 'Turn rate. Compare with steering', () => (ego.w||0)*57.3, v => Math.abs(v) > 20, 1],
   ['ENC.SPEED', 'km/h', 'Wheel speed', () => ego.v*3.6, v => v > 45, 1],
