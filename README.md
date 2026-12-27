@@ -305,7 +305,7 @@ What the numbers show:
 
 - The mine is fictional and does not represent any real site or company.
 - This is a teaching and design aid, **not** a safety-certified system. Do not use it to approve real equipment.
-- The simulator tells the truck which object each sensor hit belongs to. A real truck must work that out.
+- In the 3D simulator, each sensor hit comes with its object's identity. A separate [Python detector](lidar/README.md) now works from raw points, but it is not connected to the truck yet.
 - For speed on phones, it draws 16 LiDAR beams, caps LiDAR at 140 m and limits radar to 150 m.
 - Grip values are teaching values. Other machines slow down in bad weather but never slide.
 - Trees, buildings, signs, light towers and the pond are decoration. The sensors do not see them, and they stand clear of the road.
@@ -334,6 +334,7 @@ What the numbers show:
 | `view.js` | Machines, camera, lights and control panel |
 | `test/drive.js` | Driving tests without graphics |
 | `test/crossing.js`, `test/breakdown.js` | Tests for dummies on the road and for breakdowns |
+| `lidar/` | Finds trucks, people and rocks in raw LiDAR points, with a full test report |
 | `docs/OPERATIONS.md` | Breakdowns, crossings, combined weather and real-world evidence |
 | `docs/TECHNICAL.md` | Full technical guide to the code |
 

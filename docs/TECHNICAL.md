@@ -646,7 +646,7 @@ A simulator always takes some shortcuts. These are the places where HT-01 gets i
 
 | Shortcut | What a real truck needs |
 |---|---|
-| Each laser hit comes with its object's identity | Ground removal, clustering and classification |
+| Each laser hit comes with its object's identity | Ground removal, clustering and classification. Built and tested separately in [lidar/](../lidar/README.md) |
 | Object size and heading are exact | Box fitting from partial views |
 | Posts are recognised without mistakes | Matching, with a chance of confusing two posts |
 | Height and pitch come from the true position | Height estimate and inertial unit |
