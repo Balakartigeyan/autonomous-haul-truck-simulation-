@@ -10,6 +10,19 @@ It is built for learning and design study: change a sensor, its mounting height 
 
 **Want the full detail?** Read the [technical guide](docs/TECHNICAL.md): architecture, every algorithm, the maths, how to modify it and an A to Z of terms.
 
+## The four parts of this project
+
+| Part | Question it answers | Result |
+|---|---|---|
+| [3D simulator](#quick-start) | How does the truck drive itself, and what happens when something goes wrong? | 2 contacts in 14 simulated hours with LiDAR working |
+| [Raw LiDAR detection](lidar/README.md) | Can it find people, trucks, rocks and unknown things from points alone? | 17 of 17 checks passed, including dogs it was never trained on |
+| [Safety controller](safety/README.md) | What can always stop the truck, and what must be true before it restarts? | 79 of 79 logic tests passed |
+| [Health twin](health-twin/README.md) | How do we catch a failing part early? | Warned 10 to 21 hours before a fixed alarm limit |
+
+All results are from simulation. None of them is evidence that a real system is safe.
+
+![The health twin: a see-through truck and an early brake warning](docs/health-twin.jpg)
+
 ## Contents
 
 - [Quick start](#quick-start)
@@ -44,6 +57,10 @@ node test/drive.js        # 15 simulated minutes per scenario
 node test/drive.js 15 4   # the same, repeated 4 times
 node test/breakdown.js    # every breakdown, from alarm to release
 node test/crossing.js 150 # dummies stepping in front of the truck
+node test/gps.js          # GPS, height and heading beside the pit walls
+node test/grip.js         # 10 hours of mud, with and without grip estimation
+node safety/test.js       # safety controller logic
+node health-twin/test/run.js 30   # early warning against fixed limits
 ```
 
 ## What the simulator does
@@ -166,6 +183,18 @@ More GPS units do not fix a blocked sky. Two receivers beside the same pit wall 
 
 **In the simulator:** one GPS position with adjustable, drifting error stands in for the whole receiver. Heading from the antenna pair is included with about 1° of error. Separate errors for each antenna are not modelled.
 
+### GPS beside the pit walls
+
+The simulator works out how much sky each antenna can see past the pit walls. Hidden sky means a bigger error and lost fixes. Each antenna has its own error, and heading comes from the pair. Output of `node test/gps.js`, one hour, fixed seed:
+
+| Sky view | GPS error | Fixes lost | Truck's own error | GPS height error | Truck's own height error | Heading error |
+|---|---|---|---|---|---|---|
+| Under 86% | 4.3 m | 0% | 0.29 m | 4.2 m | 0.19 m | 0.15° |
+| Between | 3.7 m | 0% | 0.18 m | 3.8 m | 0.17 m | 0.13° |
+| Over 95% | 1.5 m | 0% | 0.16 m | 1.5 m | 0.22 m | 0.12° |
+
+The truck's own position stays steady because LiDAR measures the berms. How strongly hidden sky affects GPS is an assumption.
+
 ## Sensor set and placement
 
 Positions are measured from the truck centre at ground level: X forward, Y left, Z up, in metres. The truck is 13 m long, 7.5 m wide and 6.5 m high.
@@ -262,7 +291,7 @@ This section is practical design guidance. Adapt it to the site and the device m
 | Animal | Stops at once | Informed. Truck continues when the road is clear |
 | Mud, rain and dust together | Slows, then parks | Releases when the road is safe |
 
-People and animals are test dummies. In a hard test, where a dummy steps out 5 to 40 m ahead and freezes, the truck stopped in time in **78%** of trials on a dry road and **97%** in mud, rain and dust together. It does better in bad weather only because it drives more slowly. Beyond 20 m it nearly always stops. Under 10 m on a dry road it usually cannot.
+People and animals are test dummies. In a hard test, where a dummy steps out 5 to 40 m ahead and freezes, the truck stopped in time in **79%** of trials on a dry road and **98%** in mud, rain and dust together. It does better in bad weather only because it drives more slowly. Beyond 20 m it nearly always stops. Under 10 m on a dry road it usually cannot. The LiDAR in this test sees people only as often as the [raw-point detector](lidar/README.md) really did.
 
 These are simulator figures, not real-world probabilities. See the [operations guide](docs/OPERATIONS.md) for the full tables, the published evidence and the limits.
 
@@ -272,44 +301,44 @@ Output of `node test/drive.js 15 4`: four 15-minute runs per scenario, one hour 
 
 | Scenario | Trips | Contacts | Slides | Raw GPS error | Fused error, mean | Fused error, max |
 |---|---|---|---|---|---|---|
-| Normal: GPS noise 3 m, 6 machines | 23 | 0 | 0 | 3.1 m | 0.21 m | 0.5 m |
-| GPS noise 8 m, 8 machines | 22 | 0 | 0 | 8.3 m | 0.20 m | 0.5 m |
-| GPS off | 22 | 0 | 0 | off | 0.20 m | 0.5 m |
-| Heavy dust | 8 | 0 | 0 | 3.2 m | 0.46 m | 3.1 m |
-| Heavy dust, radar off | 8 | 0 | 0 | 3.1 m | 0.39 m | 4.6 m |
-| Rain | 21 | 0 | 0 | 3.2 m | 0.20 m | 0.6 m |
-| Mud | 20 | 0 | 1 | 3.2 m | 0.18 m | 0.6 m |
-| Mud, truck assumes dry grip | 23 | 0 | 9 | 3.1 m | 0.20 m | 0.5 m |
-| Fog | 17 | 0 | 0 | 3.2 m | 0.18 m | 0.9 m |
-| Mud, rain and dust together | 0 | 0 | 0 | 3.2 m | 0.08 m | 0.4 m |
-| Weather changing by itself | 20 | 0 | 0 | 3.1 m | 0.19 m | 0.6 m |
-| Long-range LiDAR (22.5°) | 23 | 0 | 0 | 3.2 m | 0.20 m | 0.5 m |
-| Wide LiDAR (90°, 35 m) | 9 | 0 | 0 | 3.2 m | 0.29 m | 2.4 m |
-| Sonar off | 23 | 0 | 0 | 3.2 m | 0.20 m | 0.5 m |
-| LiDAR off, creep on sonar | 4 | 4 | 0 | 3.3 m | 1.01 m | 3.6 m |
-| LiDAR and sonar off | 0 | 0 | 0 | 3.1 m | 0.96 m | 2.9 m |
+| Normal: GPS noise 3 m, 6 machines | 20 | 0 | 0 | 2.9 m | 0.18 m | 0.6 m |
+| GPS noise 8 m, 8 machines | 21 | 0 | 0 | 8.6 m | 0.20 m | 0.5 m |
+| GPS off | 20 | 0 | 0 | off | 0.18 m | 0.5 m |
+| Heavy dust | 8 | 0 | 0 | 3.2 m | 0.43 m | 5.1 m |
+| Heavy dust, radar off | 8 | 0 | 0 | 3.1 m | 0.46 m | 4.5 m |
+| Rain | 22 | 1 | 1 | 3.1 m | 0.19 m | 0.6 m |
+| Mud | 19 | 0 | 7 | 3.0 m | 0.18 m | 0.5 m |
+| Mud, truck assumes dry grip | 21 | 0 | 4 | 3.1 m | 0.19 m | 0.5 m |
+| Fog | 17 | 0 | 0 | 3.1 m | 0.19 m | 1.0 m |
+| Mud, rain and dust together | 0 | 0 | 0 | 4.0 m | 0.12 m | 0.3 m |
+| Weather changing by itself | 20 | 0 | 2 | 3.1 m | 0.19 m | 0.6 m |
+| Long-range LiDAR (22.5°) | 24 | 0 | 0 | 3.1 m | 0.20 m | 0.5 m |
+| Wide LiDAR (90°, 35 m) | 8 | 1 | 0 | 3.2 m | 0.32 m | 3.9 m |
+| Sonar off | 20 | 0 | 0 | 3.1 m | 0.19 m | 0.5 m |
+| LiDAR off, creep on sonar | 4 | 2 | 0 | 3.3 m | 0.87 m | 3.4 m |
+| LiDAR and sonar off | 0 | 0 | 0 | 4.2 m | 1.22 m | 2.9 m |
 
 "Contacts" counts touches with vehicles, rocks or berms. "Slides" counts hard braking beyond the available grip. "Fused error" is how far the truck's own position estimate is from the truth.
 
 What the numbers show:
 
-- **GPS noise barely matters while LiDAR works.** Raising GPS error from 3 m to 8 m, or losing GPS, left the mean error near 0.2 m, because the berms and reflector posts hold the truck in place.
-- **Dust costs the most production.** Trips fell from 23 to 8, because the truck slows to match what it can see.
-- **Estimating grip reduces sliding.** In mud, a truck that assumes a dry road slid 9 times. The one that estimates grip slid once, for 3 fewer trips.
-- **No contacts while LiDAR worked.** Earlier versions had a few in rain, mud and changing weather. One cause was found: vehicles that moved over for each other steered back while still side by side. Rare contacts are still possible.
-- **Mud, rain and dust together stop haulage.** The truck parks and waits, so it makes no trips. That is the intended result.
-- **Radar gave no measurable gain in dust here.** Speed is limited by rocks that radar cannot see reliably.
-- **Sonar alone is not enough.** With LiDAR off there were 4 contacts. On a real truck, losing all LiDAR should mean a controlled stop, not a long drive on sonar.
+- **GPS noise barely matters while LiDAR works.** Raising GPS noise from 3 m to 8 m, or losing GPS, left the mean error near 0.2 m, because the berms and reflector posts hold the truck in place.
+- **Dust costs the most production.** Trips fell from 20 to 8, because the truck slows to match what it can see.
+- **Estimating grip reduces sliding.** One hour is too short to judge, so `node test/grip.js` runs 10 hours of mud with the same seeds. The truck that estimates grip slid 43 times. The one that assumes a dry road slid 157 times, for 9% more trips.
+- **With LiDAR working there were 2 contacts** in 14 simulated hours. A further 34 hours with fixed seeds had none. Contacts are rare, but still possible.
+- **Mud, rain and dust together stop haulage.** The truck parks and waits. That is the intended result.
+- **Sonar alone is not enough.** With LiDAR off there were 2 contacts. On a real truck, losing all LiDAR should mean a controlled stop.
 
 ## Limits
 
 - The mine is fictional and does not represent any real site or company.
 - This is a teaching and design aid, **not** a safety-certified system. Do not use it to approve real equipment.
-- In the 3D simulator, each sensor hit comes with its object's identity. A separate [Python detector](lidar/README.md) now works from raw points, but it is not connected to the truck yet.
+- For people and animals, the 3D truck uses the hit rates measured by the [Python detector](lidar/README.md). It does not run that program live. Vehicles and rocks still come with their identity.
 - For speed on phones, it draws 16 LiDAR beams, caps LiDAR at 140 m and limits radar to 150 m.
 - Grip values are teaching values. Other machines slow down in bad weather but never slide.
 - Trees, buildings, signs, light towers and the pond are decoration. The sensors do not see them, and they stand clear of the road.
-- Height estimation and radio delays are not simulated. Dummies stand in for people and are recognised far more easily than real people.
+- Radio delays are not simulated. Dummies stand in for people and are recognised far more easily than real people.
+- The [safety controller](safety/README.md) is tested as separate logic. It is not wired into the 3D truck and has not run on a PLC.
 - Radar and thermal detection figures are assumptions. Controller and repair times are fixed and shorter than real ones.
 - Product figures come from public datasheets and are examples. Check current datasheets before buying.
 
@@ -317,10 +346,10 @@ What the numbers show:
 
 - [x] Weather that changes by itself: dust, rain, mud, fog and road grip ([#1](../../issues/1))
 - [x] Gravity in braking, and slower speed on downhill ramps ([#2](../../issues/2))
-- [ ] Height estimation and two separate GPS antennas ([#3](../../issues/3))
-- [ ] Satellite blockage that depends on pit wall position ([#4](../../issues/4))
-- [ ] Object detection from raw LiDAR points in Python ([#5](../../issues/5))
-- [ ] Safety PLC logic and I/O list ([#6](../../issues/6))
+- [x] Height estimation and two separate GPS antennas ([#3](../../issues/3))
+- [x] Satellite blockage that depends on pit wall position ([#4](../../issues/4))
+- [x] Object detection from raw LiDAR points in Python ([#5](../../issues/5))
+- [x] Safety PLC logic and I/O list ([#6](../../issues/6))
 
 ## Project files
 
@@ -334,7 +363,10 @@ What the numbers show:
 | `view.js` | Machines, camera, lights and control panel |
 | `test/drive.js` | Driving tests without graphics |
 | `test/crossing.js`, `test/breakdown.js` | Tests for dummies on the road and for breakdowns |
-| `lidar/` | Finds trucks, people and rocks in raw LiDAR points, with a full test report |
+| `lidar/` | Finds trucks, people, rocks and unknown objects in raw LiDAR points, with a full test report |
+| `safety/` | Safety controller: I/O list, cause and effect, structured text and tests |
+| `health-twin/` | See-through truck with six faults and early warning, a Cat 793 case study |
+| `test/gps.js`, `test/grip.js` | GPS and grip tests with fixed seeds |
 | `docs/OPERATIONS.md` | Breakdowns, crossings, combined weather and real-world evidence |
 | `docs/TECHNICAL.md` | Full technical guide to the code |
 

@@ -3,9 +3,9 @@
 const fs = require('fs'), path = require('path');
 const Sim = new Function(fs.readFileSync(path.join(__dirname, '..', 'sim.js'), 'utf8') + ';return Sim')(), { S } = Sim;
 const n = +process.argv[2] || 100, only = (process.argv[3] || '').toLowerCase();
-const BASE = { lidar: true, sonar: true, gps: true, noise: 3, traffic: 0, dust: .1, type: 'OS1', mh: 7.4, tilt: 0, corner: true, radar: true, thermal: true, weather: 'dry', gripAware: true, tarp: false, autoRoom: true, miss: 0 };
+const BASE = { lidar: true, sonar: true, gps: true, noise: 3, traffic: 0, dust: .1, type: 'OS1', mh: 7.4, tilt: 0, corner: true, radar: true, thermal: true, weather: 'dry', gripAware: true, tarp: false, autoRoom: true, miss: 0, detector: true };
 const CASES = [['Dry', {}], ['Heavy dust', { dust: 1 }], ['Rain', { weather: 'rain' }], ['Mud', { weather: 'mud' }], ['Fog', { weather: 'fog' }], ['Mud rain dust together', { weather: 'storm' }],
-  ['Dry, half of detections missed', { miss: .5 }], ['Dry, 8 of 10 detections missed', { miss: .8 }], ['Storm, LiDAR only', { weather: 'storm', thermal: false, radar: false, miss: 0 }], ['Storm, speed not reduced', { weather: 'storm', gripAware: false, reckless: true }]];
+  ['Dry, half of detections missed', { miss: .5 }], ['Dry, 8 of 10 detections missed', { miss: .8 }], ['Dry, LiDAR only', { thermal: false, radar: false }], ['Dry, older assumed LiDAR', { detector: false }], ['Storm, LiDAR only', { weather: 'storm', thermal: false, radar: false, miss: 0 }], ['Storm, speed not reduced', { weather: 'storm', gripAware: false, reckless: true }]];
 const out = [];
 for (const [name, o] of CASES.filter(c => c[0].toLowerCase().includes(only))) for (const kind of ['adult', 'child', 'dog', 'cow']) {
   if (name.includes(',') && kind !== 'adult') continue;

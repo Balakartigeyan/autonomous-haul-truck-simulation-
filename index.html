@@ -54,7 +54,7 @@ canvas.p{width:100%;display:block;border-radius:10px;background:#1b0b08}
 <section id="panel" aria-label="Control room">
 <div id="tabs" role="tablist"><button role="tab" id="t0" aria-controls="p0" aria-selected="true">Monitor</button><button role="tab" id="t4" aria-controls="p4" aria-selected="false">Alarms</button><button role="tab" id="t1" aria-controls="p1" aria-selected="false">Controls</button><button role="tab" id="t3" aria-controls="p3" aria-selected="false">Sensors</button><button role="tab" id="t2" aria-controls="p2" aria-selected="false">Guide</button></div>
 <div class="tab" id="p0" role="tabpanel" aria-labelledby="t0">
-<div class="kp"><div><b id="kG" style="color:var(--gps)">–</b><span>raw GPS error</span></div><div><b id="kE" style="color:var(--truck)">–</b><span>truck’s own error after fusing</span></div><div><b id="kT">0 t</b><span id="kC">ore moved, 0 contacts</span></div></div>
+<div class="kp"><div><b id="kG" style="color:var(--gps)">–</b><span id="kGs">raw GPS error</span></div><div><b id="kE" style="color:var(--truck)">–</b><span>truck’s own error after fusing</span></div><div><b id="kT">0 t</b><span id="kC">ore moved, 0 contacts</span></div></div>
 <div class="two">
 <div><h3 style="color:var(--lidar)">LiDAR, <span id="lr">90</span> m</h3><canvas class="p" id="cL" height="170" role="img" aria-label="Top-down LiDAR points around the truck"></canvas><p class="cap" id="capL"></p></div>
 <div><h3 style="color:var(--sonar)">Sonar, 6 m</h3><canvas class="p" id="cS" height="170" role="img" aria-label="Sonar distances around the truck"></canvas><p class="cap" id="capS"></p></div></div>

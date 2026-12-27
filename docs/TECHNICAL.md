@@ -302,7 +302,9 @@ So 0.35 m gives 4 mA and 6 m gives 20 mA. A reading below 3.6 mA or above 21 mA 
 | Source | Error model |
 |---|---|
 | GPS position | Slowly drifting error plus random jitter. Both grow with the noise slider |
-| GPS heading | About 1.1° of random error, standing in for a two-antenna receiver |
+| GPS heading | From two antennas 6 m apart. Each has its own small error, about 4.5 cm at the default noise |
+| GPS height | 1.5 times the horizontal noise |
+| Sky view | Share of sky not hidden by terrain, from 16 bearings. Less sky means more error, and lost fixes under 85% |
 | Wheel speed | 1.5% scale noise plus 3 cm/s |
 | Gyro | Random noise plus a constant bias of 0.0008 rad/s, about 2.8° per minute |
 
@@ -342,7 +344,9 @@ $$q = H P H^T + R \qquad K = \frac{P H^T}{q} \qquad estimate \leftarrow estimate
 | Measurement | `R` | Corrects |
 |---|---|---|
 | GPS position | 1 + (3.2 × noise)² | Position, slowly |
-| GPS heading | 0.002 | Heading |
+| GPS heading | 0.0004 + 1.8 × (antenna error)² | Heading |
+| GPS height | 1 + (4.8 × noise)² | Height, slowly |
+| Map height at the estimated place | 4 | Height |
 | Both berms agree | 0.12 left, 0.3 right | Sideways position |
 | Only one berm seen | 1 | Sideways position, gently |
 | Berms disagree | 6 | Almost nothing |
@@ -350,6 +354,10 @@ $$q = H P H^T + R \qquad K = \frac{P H^T}{q} \qquad estimate \leftarrow estimate
 | Post direction | 0.0002 | Position and heading |
 
 **Worked example.** At 3 m GPS noise, `R` = 1 + 9.6² ≈ 93. If the position variance is 0.005 m², then `K` = 0.005 ÷ 93 ≈ 0.00005. One GPS fix that is 3 m off moves the estimate by about 0.2 mm. This is why GPS noise barely shows while LiDAR is working.
+
+**Slope correction.** The antennas sit 5.1 m up. On a slope the deck tilts, so they shift back by height × sine of pitch: on a 16% ramp, 5.1 × 0.158 = 0.8 m. The filter removes this using the measured pitch.
+
+**Height.** A one-value filter adds speed × sine of pitch each step, then corrects slowly with GPS height and the map.
 
 **Recovery.** If GPS disagrees with the estimate for about 3 s, the filter assumes that it may be wrong itself and widens its uncertainty. GPS and berms can then pull it back.
 
@@ -430,6 +438,7 @@ The gap between 5 m and 3.5 m is deliberate. It stops the truck from switching b
 
 | Trigger | Action |
 |---|---|
+| An intersection on the map is near | Arrive at 20 km/h or less, because the berm hides crossing vehicles |
 | Front sonar sees an object inside braking distance + 2 m | Brake at up to 5 m/s², or 2.6 m/s² for a person or animal, which is the assumed limit of a loaded truck |
 | Person, animal or unknown moving object on the road | Stop and hold. See the [operations guide](OPERATIONS.md) |
 | Breakdown or lost radio | Stop or park, and hold until released |
@@ -512,6 +521,7 @@ stateDiagram-v2
 | `tarp` | `true` | Park when the weather trigger goes red |
 | `autoRoom` | `true` | Alarms are answered automatically. `false` means you are the controller |
 | `miss` | 0 | Share of dummy detections thrown away, 0 to 1. For testing |
+| `detector` | `true` | LiDAR sees dummies as often as the raw-point detector did (`DETECT` in `sim.js`). `false` uses an older estimate |
 
 ### State, `Sim.S`
 
@@ -522,6 +532,7 @@ stateDiagram-v2
 | `cars`, `rocks`, `tracks` | Other machines, rocks, and what the truck has detected |
 | `plan`, `mode`, `vmax` | Current decision, health mode, speed limit |
 | `gpsErr`, `estErr`, `sigma` | GPS error, fused error, estimated uncertainty |
+| `sky`, `fix`, `hErr` | Sky view, GPS fix quality, height error |
 | `mu`, `grip`, `canBrake` | True grip, estimated grip, braking available now |
 | `wx` | Weather values |
 | `contacts`, `slides`, `tonnes` | Counters |
@@ -558,6 +569,8 @@ The Sensors tab lists 18 live tags, defined in `TAGS` in `view.js`. The names fo
 | `SON02.CURRENT` | mA | Under 3.6 or over 21 |
 | `SON.CLOSEST_M` | m | Under 1.0 |
 | `GNS01.JUMP_M` | m | Over 10, or GPS off |
+| `GNS01.SKY_PCT` | % | Under 85 |
+| `NAV.HEIGHT_ERR_M` | m | Over 2 |
 | `NAV.SIGMA_M` | m | Over 2.6 |
 | `IMU01.YAW_RATE` | °/s | Over 20 either way |
 | `ENC.SPEED` | km/h | Over 45 |
@@ -646,10 +659,10 @@ A simulator always takes some shortcuts. These are the places where HT-01 gets i
 
 | Shortcut | What a real truck needs |
 |---|---|
-| Each laser hit comes with its object's identity | Ground removal, clustering and classification. Built and tested separately in [lidar/](../lidar/README.md) |
+| Vehicle and rock hits come with their identity. People and animals use measured hit rates | Ground removal, clustering and classification, as in [lidar/](../lidar/README.md) |
 | Object size and heading are exact | Box fitting from partial views |
 | Posts are recognised without mistakes | Matching, with a chance of confusing two posts |
-| Height and pitch come from the true position | Height estimate and inertial unit |
+| Pitch is the true slope plus small noise. How strongly pit walls disturb GPS is assumed | An inertial unit, and a site survey |
 | Current LiDAR range is known exactly | Estimating visibility from returns |
 | Grip estimate is a delayed, noisy copy of the true value | Measuring wheel slip against ground speed |
 | The road map is perfect and never changes | Map updates as the pit moves |
@@ -660,7 +673,7 @@ What it is **not** told: its true ground position and heading. Those are used on
 
 | Weakness | Effect |
 |---|---|
-| Rare contacts | None in the latest driving tests with LiDAR on, and 1 in 240 breakdowns. A main cause, returning to the lane while still beside an oncoming vehicle, is fixed |
+| Rare contacts | 2 contacts in the latest driving tests with LiDAR on, and 0 in 240 breakdowns |
 | Dense code style | Quick to load, but harder to read. Long functions such as `step` should be split |
 | Fixed numbers inside functions | Tuning means searching for them. A settings block would help |
 | Random numbers cannot be repeated | A rare failure cannot be replayed exactly. A seeded generator would fix this |
@@ -676,7 +689,7 @@ What it is **not** told: its true ground position and heading. Those are used on
 | `update`, `localise` | A larger filter that also estimates height, roll, pitch and sensor bias |
 | `seeTrack` | A perception computer |
 | `plan` | A motion planner linked to fleet management |
-| Safe stop rules in `step` | A **separate**, certified safety controller |
+| Safe stop rules in `step` | A **separate**, certified safety controller. Study design in [safety/](../safety/README.md) |
 | `S.log` and tags | A plant historian and alarm system |
 | `test/drive.js` | Simulation, then test bench, closed-area trials and supervised running |
 

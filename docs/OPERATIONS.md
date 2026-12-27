@@ -49,16 +49,15 @@ In the **Alarms** tab, tap "Alarms answered: automatically" to switch to manual 
 
 | Breakdown | Alarm after | Stopped after | Back to work after | Moved while locked | Contacts | Completed |
 |---|---|---|---|---|---|---|
-| Tyre 3 pressure low | 0 s | 26 s | 67 s | 0 | 1 | 39 of 40 |
-| Engine too hot | 0 s | 37 s | 78 s | 0 | 0 | 40 of 40 |
-| Brake pressure low | 0 s | 4 s | 45 s | 0 | 0 | 40 of 40 |
-| Steering not following command | 0 s | 1 s | 45 s | 0 | 0 | 40 of 40 |
+| Tyre 3 pressure low | 0 s | 37 s | 76 s | 0 | 0 | 40 of 40 |
+| Engine too hot | 0 s | 36 s | 74 s | 0 | 0 | 40 of 40 |
+| Brake pressure low | 0 s | 3 s | 44 s | 0 | 0 | 40 of 40 |
+| Steering not following command | 0 s | 1 s | 44 s | 0 | 0 | 40 of 40 |
 | Fire detected in engine bay | 0 s | 2 s | 49 s | 0 | 0 | 40 of 40 |
 | Radio link lost | 5 s | 5 s | 39 s | 0 | 0 | 40 of 40 |
 
-- **The truck never moved while locked out**, in 240 breakdowns.
-- **239 of 240 finished** within the time limit. One tyre run did not.
-- **One contact** happened, also in the tyre runs.
+- **The truck moved while locked out 0 times** in 240 breakdowns.
+- **240 of 240 finished** within the time limit, with no contacts.
 - Repair times are shortened. A real repair takes hours.
 
 **What testing found.** Early versions let other trucks overtake the broken-down one. They got stuck beside it, facing oncoming traffic, and touched it when it was released. Now traffic queues behind, and the truck cannot be released while anything is moving alongside.
@@ -120,22 +119,22 @@ Real mines use the same idea, often called a trigger action response plan: agree
 
 | Condition | Average speed | Adult | Child | Dog | Cow | All |
 |---|---|---|---|---|---|---|
-| Dry | 26 km/h | 71% | 85% | 81% | 75% | **78%** |
-| Rain | 24 km/h | 79% | 83% | 77% | 82% | **80%** |
-| Mud | 22 km/h | 89% | 86% | 87% | 91% | **88%** |
-| Fog | 21 km/h | 89% | 92% | 95% | 93% | **92%** |
-| Mud, rain and dust together | 17 km/h | 96% | 98% | 95% | 98% | **97%** |
+| Dry | 25 km/h | 79% | 77% | 79% | 81% | **79%** |
+| Rain | 24 km/h | 83% | 86% | 81% | 89% | **85%** |
+| Mud | 22 km/h | 83% | 91% | 84% | 89% | **87%** |
+| Fog | 20 km/h | 91% | 94% | 86% | 94% | **91%** |
+| Mud, rain and dust together | 17 km/h | 98% | 98% | 98% | 96% | **98%** |
 | Heavy dust | 14 km/h | 100% | 100% | 100% | 100% | **100%** |
 
 **Stops in time, by how far ahead the dummy appears** (average of the four dummies):
 
 | Condition | 5–10 m | 10–15 m | 15–20 m | 20–30 m | 30–40 m |
 |---|---|---|---|---|---|
-| Dry | 25% | 56% | 73% | 94% | 100% |
-| Rain | 17% | 61% | 90% | 100% | 100% |
-| Mud | 34% | 78% | 98% | 100% | 100% |
-| Fog | 48% | 99% | 100% | 100% | 100% |
-| Mud, rain and dust together | 77% | 100% | 100% | 100% | 100% |
+| Dry | 36% | 66% | 72% | 92% | 100% |
+| Rain | 36% | 70% | 86% | 100% | 100% |
+| Mud | 32% | 84% | 99% | 100% | 100% |
+| Fog | 42% | 95% | 100% | 100% | 100% |
+| Mud, rain and dust together | 82% | 100% | 100% | 100% | 100% |
 | Heavy dust | 100% | 100% | 100% | 100% | 100% |
 
 Each dummy figure comes from 150 trials (300 for the combined weather), so it can be wrong by up to about 8 points either way. Differences between adult, child, dog and cow are mostly chance. "All" is good to about 3 points. The distance figures are rougher.
@@ -143,10 +142,12 @@ Each dummy figure comes from 150 trials (300 for the combined weather), so it ca
 ### What this teaches
 
 - **Distance decides.** From 20 m or more the truck nearly always stops. Under 10 m it usually cannot, however good the sensors are.
-- **Slow is safe.** The truck does better in dust than on a clear road, only because it drives at about half the speed. In combined weather, a truck that did not slow down stopped in time in 65% of trials, against 97% for one that did.
-- **Slowing down matters more than perfect detection.** On a dry road, missing half of all detections made no clear difference (72% against 71%). Missing 8 out of 10 cut it to 59%.
+- **Slow is safe.** The truck does better in dust than on a clear road, only because it drives at about half the speed. In combined weather, a truck that did not slow down stopped in time in 71% of trials, against 98% for one that did.
+- **The real detector barely changes the result.** With an older, assumed LiDAR the dry adult figure was 79%. With the hit rates measured from raw points it is 79%. That gap is within chance.
+- **LiDAR alone did as well here:** 78% on a dry road without radar or thermal. This test does not include a failed or dirty LiDAR, which is why the other sensors matter.
+- **Slowing down matters more than perfect detection.** On a dry road, missing half of all detections gave 74% against 79%, which could be chance. Missing 8 out of 10 cut it to 57%.
 
-> These are simulator results, not real-world probabilities. The simulator recognises an object after two sightings. A real system also misses things, and no single number covers every site.
+> These are simulator results, not real-world probabilities. The LiDAR hit rates were measured on simulated points, and radar and thermal rates are assumed. No single number covers every site.
 
 ## 6. Real-world evidence
 
@@ -178,17 +179,17 @@ Each dummy figure comes from 150 trials (300 for the combined weather), so it ca
 | Find people who belong there | Personal tags on radio or GPS. Not simulated |
 | Carry messages | Private LTE, 5G or Wi-Fi mesh, with two independent paths |
 | Watch the link | Heartbeat every second, alarm after 5 s of silence |
-| Stop safely | Separate safety controller and spring-applied brakes |
+| Stop safely | Separate [safety controller](../safety/README.md) and spring-applied brakes |
 | Alarm handling | Priorities, acknowledgement and time stamps, as in ISA-18.2 alarm management |
 | Share data | OPC UA or a similar standard into the plant historian |
 | Remote stop | Handheld emergency stop for everyone who enters the zone. Not simulated |
 
 ## 8. Limits
 
-- Radar and thermal detection ranges and chances are assumptions, not datasheet values.
+- LiDAR hit rates come from the [raw-point detector](../lidar/README.md). Radar and thermal detection ranges and chances are assumptions, not datasheet values.
 - Controller reaction times and repair times are fixed and much shorter than real ones.
 - Other machines always stop correctly for a dummy.
-- Rare contacts with other vehicles are still possible. The latest main driving tests had none with LiDAR working, but one happened in 240 breakdown tests.
+- Rare contacts with other vehicles are still possible. The latest driving tests had 2 contacts with LiDAR working, and the 240 breakdown tests had no contacts.
 - This is a learning tool. It is not evidence that a real system is safe.
 
 ## Sources

@@ -1,15 +1,15 @@
 # Finding objects in raw LiDAR points
 
-The simulator used to tell the truck what each laser beam hit. This detector gets **points only** and must work it out.
+A real LiDAR gives points, not names. This detector gets **points only** and works out where the trucks, people, rocks and unknown solid things are.
 
 **In short**
-1. It finds 97% of people 13 to 30 m ahead on a dry road, and 96% in heavy dust.
-2. It cut false obstacles in heavy dust from 560 to 22 per 100 turns, against a simple flat-ground method.
-3. It passed 12 of 16 checks. The 4 failures are listed below and **it is not ready to be the only layer that protects people**.
+1. It found 299 of 300 people 13 to 30 m ahead in dry air, and 174 of 176 in heavy dust.
+2. It passed all 17 checks. The first version passed 12 of 16.
+3. The 3D truck now uses these measured rates. **It is still not enough to protect people on its own.**
 
-![One LiDAR turn seen from above, dry and in heavy dust, with detected boxes](../docs/lidar-detection.png)
+![LiDAR points seen from above, in heavy dust and with two dogs, with detected boxes](../docs/lidar-detection.png)
 
-*Two different test scenes. The dry one shows a known error: small pieces of a truck called "person".*
+*Left: a dust cloud 25 m ahead is wrongly called a truck. Right: both dogs are marked "unknown", which still stops the truck.*
 
 Labels used here: **PUBLISHED** has a link, **MEASURED** comes from this simulator, **ASSUMED** is an engineering estimate.
 
@@ -17,64 +17,70 @@ Labels used here: **PUBLISHED** has a link, **MEASURED** comes from this simulat
 
 | Limit | Value | Label |
 |---|---|---|
-| Area | Marked road only, 12.8 m either side of the centre line, 55° left and right | ASSUMED |
-| Distance | 13 to 30 m ahead of the bumper for people | MEASURED |
-| Under 13 m | **Not covered.** Blind ring of the high LiDAR. Corner LiDARs and sonar must cover it | MEASURED |
+| Area | Mapped road only, 12.8 m either side of the centre line, 55° left and right | ASSUMED |
+| Distance for people | 3 to 40 m ahead of the bumper in dry air, 3 to 30 m in dust or storm | MEASURED |
+| Fog, 3 to 13 m | **Weak: 76%.** The corner LiDARs lose range in fog | MEASURED |
+| Under 3 m | Not covered. Sonar only | |
 | Weather | Dry, dust, rain, fog and all combined, at the simulator's own strengths | ASSUMED |
-| Grade | Up to about 16%, the steepest road in the simulator | Simulator |
-| People | Standing, walking pose or crouching. Not lying down, not tested | MEASURED |
+| People | Standing, walking or crouching. Lying down was not tested | |
 
-## 2. Sensor
+## 2. Sensors
 
-| Item | Value | Label |
+| | Main LiDAR | Front corner LiDARs |
 |---|---|---|
-| Type | Spinning 3D LiDAR, OS1 class | |
-| Position X, Y, Z | 5.4, 0, 7.4 m from truck centre on the ground | ASSUMED |
-| View and channels | 45°, 128 channels, 1,024 columns, 10 turns a second | [PUBLISHED](https://cdn.shopify.com/s/files/1/0400/1752/6943/files/datasheet-rev7-v3p0-os1.pdf) |
-| Range | 90 m on a dark 10% target at over 90% detection | [PUBLISHED](https://cdn.shopify.com/s/files/1/0400/1752/6943/files/datasheet-rev7-v3p0-os1.pdf) |
-| Blind ring on flat ground | 7.4 ÷ tan 22.5° = 17.9 m from the LiDAR, 16.8 m from the bumper | Calculated |
-| Signal | Ethernet, UDP points | See `sensors.js` |
-| Range noise | 1 cm + 0.6 mm per metre | ASSUMED |
+| Position X, Y, Z in metres (ASSUMED) | 5.4, 0, 7.4 | 6.3, ±3.6, 2.4 |
+| Type | OS1 class | OSDome class |
+| View (PUBLISHED) | [45°, 128 channels](https://cdn.shopify.com/s/files/1/0400/1752/6943/files/datasheet-rev7-v3p0-os1.pdf) | [180°, 128 channels](https://www.businesswire.com/news/home/20221019005459/en) |
+| Range on a dark 10% target (PUBLISHED) | [90 m](https://cdn.shopify.com/s/files/1/0400/1752/6943/files/datasheet-rev7-v3p0-os1.pdf) | [20 m](https://www.businesswire.com/news/home/20221019005459/en) |
+| Blind zone | Ground closer than 16.8 m ahead of the bumper, level road | Beyond about 20 m |
+| Job | See far | Fill the blind ring |
 
 | Failure | How it is noticed | What the truck should do |
 |---|---|---|
-| Dirty or blocked window | `window_check`: a 5.6° sector loses ground points | Wash, slow down, stop if it does not clear |
+| Dirty or blocked main window | `window_check`: a 5.6° sector loses ground points | Wash, slow down, stop if it does not clear |
 | Dead channels | `window_check`: fewer than 100 of 128 channels | Limit speed, call maintenance |
 | Bent mount, 1.5° | **Not noticed.** Detection still worked | Add a check against the berm and posts |
-| Dust | More stray points, shorter range | Slow down to match the range below |
+| Corner LiDAR fault | **No self-test yet** | Limit speed, as in the simulator |
 | No points | No packet for 0.3 s | Safe stop by the separate safety controller |
 
 ## 3. Design
 
 ```mermaid
 flowchart LR
-  A[Raw points] --> B[Keep mapped road]
-  B --> C[Drop lone points]
-  C --> D[Fit curved ground]
-  D --> E[Group nearby points]
-  E --> F[Measure 22 features]
-  F --> G[Random forest names it]
-  G --> H[Join truck pieces]
-  A --> I[Window self-test]
+  A[Raw points, 3 turns] --> B[Keep mapped road, drop lone points]
+  B --> C[Fit curved ground]
+  C --> D[Group nearby points]
+  D --> E[Measure each group]
+  E --> F[Random forest: how solid, which name]
+  F --> G[Line up 3 turns, average]
+  G --> H{Solid?}
+  H -->|clear name| I[Truck, person or rock]
+  H -->|no clear name| J[Unknown obstacle]
+  H -->|no| K[Dust, ignored]
 ```
 
-- **Curved ground.** A flat plane fails on a haul road that climbs and bends. The fit ignores cells that sit on objects or dust.
-- **Growing gap.** Beams spread with distance, so the joining gap grows: gap = 2.6 × distance × 0.35° in radians, kept between 0.35 and 1.0 m.
-- **People first.** A group is called a person at 40% probability. Other objects need 60% that they are real.
-- **Trucks only are joined.** A person beside a truck stays separate.
+What changed from the first version:
+
+| Failure found before | Change |
+|---|---|
+| Dogs were seen, then thrown away | New **unknown obstacle** result, learned from odd shapes such as barrels, pipes and poles. Dogs were never shown in training |
+| Dust looked solid for one turn | Evidence is averaged over **three turns** (0.3 s) |
+| Dust looked solid at all | New **see-through** measure: beams pass through a cloud, but not through a rock |
+| People missed near the blind ring | **Corner LiDARs** added |
+| Weak with half the channels dead | Training includes turns with half the channels removed |
 
 ## 4. Worked example
 
-**How many beams hit an adult at 30 m?** Beam spacing = 30 × tan 0.35° = 0.18 m. An adult 1.7 m tall and 0.45 m wide gets about 1.7 ÷ 0.18 × 0.45 ÷ 0.18 ≈ 9 × 2.5 = **23 points**, less for the gaps around the body. At 55 m it is about 7.
+**How many beams hit an adult at 30 m?** Beam spacing = 30 × tan 0.35° = 0.18 m. An adult 1.7 m tall and 0.45 m wide gets about 9 × 2.5 = **23 points**, less for the gaps around the body. At 55 m it is about 7.
 
-**How fast may the truck drive on this detector alone?** The seeing distance must cover reaction and braking:
+**How fast may the truck drive on this detector?**
 
 seeing distance = margin + v × t + v² ÷ (2a)
 
 | Input | Value | Label |
 |---|---|---|
-| Seeing distance, dry | 40 m, last band with at least 90% proven at 95% confidence | MEASURED |
-| Seeing distance, heavy dust | 30 m, same rule | MEASURED |
+| Seeing distance, dry | 40 m: last band where at least 90% is proven at 95% confidence | MEASURED |
+| Seeing distance, heavy dust, fog or storm | 30 m, same rule | MEASURED |
 | Margin | 5 m | ASSUMED |
 | Reaction t: three turns, computing, brake delay | 1.0 s | ASSUMED |
 | Braking a, loaded | 2.6 m/s² level, 1.62 m/s² on 10% downhill | ASSUMED |
@@ -84,34 +90,40 @@ Dry and level: 40 = 5 + v + v² ÷ 5.2, so v = 11.1 m/s.
 | Highest speed | Level | 10% downhill |
 |---|---|---|
 | Dry | 40 km/h | 33 km/h |
-| Heavy dust | 33 km/h | 27 km/h |
+| Heavy dust, fog or storm | 33 km/h | 27 km/h |
 
-These speeds are for one simulated sensor. They are not a recommendation for a real truck.
+These speeds are for a simulated sensor. They are not a recommendation for a real truck. Mud lowers them further, because grip limits braking.
 
 ## 5. Test plan and results
 
-- **No leakage.** Every fourth 60 m of road is used only for testing.
-- **Repeatable.** All frames come from fixed seeds.
-- **Limits first.** The 16 limits were written before the test set was opened, and nothing was tuned afterwards.
-- **3,000 test turns** in 14 conditions. Full tables: [RESULTS.md](RESULTS.md).
+- **No leakage.** Every fourth 60 m of road is used only for testing, with new seeds for this version.
+- **Repeatable.** All data comes from fixed seeds.
+- **Limits first.** The 17 limits were set before the test set was opened. The 16 old ones are unchanged.
+- **4,400 test scenes** in 14 conditions. Full tables: [RESULTS.md](RESULTS.md).
+- **One rerun, for speed only.** The first run passed 16 of 17 and took 183 ms per turn, over the 100 ms limit. The code was made faster without changing any answer, and the rerun gave the same scores at 61 ms.
 
-| People found | 13 to 20 m | 20 to 30 m | 30 to 40 m | 40 to 55 m |
-|---|---|---|---|---|
-| Dry | 92% | 100% | 97% | 79% |
-| Heavy dust | 94% | 97% | 86% | 71% |
-| Fog | 96% | 100% | 89% | 49% |
-| Mud, rain and dust together | 88% | 94% | 90% | 70% |
+| People found | 3 to 13 m | 13 to 20 m | 20 to 30 m | 30 to 40 m | 40 to 55 m |
+|---|---|---|---|---|---|
+| Dry | 96% | 99% | 100% | 99% | 81% |
+| Heavy dust | 97% | 99% | 99% | 89% | 69% |
+| Fog | 76% | 97% | 99% | 90% | 41% |
+| Mud, rain and dust together | 96% | 97% | 98% | 87% | 69% |
 
-### The four failures
+| The earlier failures | Limit | First version | Final |
+|---|---|---|---|
+| People in dry air, proven at 95% confidence | at least 95% | 94.0% | **98.1%** |
+| False obstacles per 100 turns, empty road, heavy dust | at most 10 | 25 | **4.3** |
+| Dogs, never trained on | at least 90% | 67% | **95.3%** |
+| People, with half the channels dead | at least 90% | 66% | **91.9%** |
 
-| Check | Limit | Result | Cause | Fix |
-|---|---|---|---|---|
-| People in dry air, proven at 95% confidence | 95% | 94.0% | All 8 misses had fewer than 3 returns, near the blind ring | Add the corner LiDARs |
-| False obstacles on an empty road in heavy dust, per 100 turns | 10 | 25 | Dust clouds look solid for one turn | Confirm over 3 turns, compare with radar |
-| Dogs, never trained on | 90% | 67% | Grouping finds them, naming throws them away | Add an "unknown obstacle" result |
-| Half the channels dead | 90% | 66% | Same: thin shapes look unfamiliar | Same, plus training with dead channels |
+The first-version figures come from its own test set.
 
-The causes of the last two were checked on training roads: grouping found 31 of 32 dogs, and naming kept 22.
+### Still weak
+
+- **Blocked window:** people behind the dirt are missed (74% found at 20 to 30 m). The self-test caught it every time, so the truck must act on that alarm.
+- **Half the channels dead:** 68% beyond 30 m. The truck must slow down.
+- **Crouching people** are found 99% of the time, but named "person" only 68%. They still count as obstacles.
+- **Far dogs:** 35% at 40 to 55 m.
 
 ## 6. Safety view
 
@@ -121,7 +133,7 @@ ISO 17757:2019 covers autonomous mining machines and has a clause on failure to 
 |---|---|---|---|---|
 | Person not seen | Too few points, blind ring, odd shape | Access control, corner LiDARs, thermal camera, radar | Truck stopped | High if used alone |
 | Person seen late | Dust, crest, behind a truck | Speed limited by seeing distance | Truck stopped | Medium |
-| Named wrongly | Unfamiliar shape | Any solid object stops the truck | Truck stopped | Medium until "unknown" is added |
+| Named wrongly | Unfamiliar shape | Any solid object stops the truck, even with no name | Truck stopped | Low |
 | Needless stops | Dust taken as an object | Confirm over several turns | Truck stopped | Low harm, lost production |
 | LiDAR fault not noticed | Slow dirt, bent mount | Window self-test, alignment check | Slow or stop | Medium |
 
@@ -132,17 +144,16 @@ ISO 17757:2019 covers autonomous mining machines and has a clause on failure to 
 
 - Points, shapes, reflectivity, dust and noise are simulated. Real ore dust and real people are harder.
 - Test people use the same body model as training people, in new poses, sizes and places.
-- One turn at a time, with no tracking.
-- The detector is not yet connected to the 3D simulator.
-- Some objects still get more than one box: 69 extra in 400 dry turns.
+- The 3D truck uses the measured rates from this report. It does not run the Python program live in the browser.
+- Some objects still get more than one box: 91 extra in 500 dry scenes.
 
 ## 8. Run it
 
 ```bash
 pip install numpy scipy scikit-learn joblib matplotlib
-sh lidar/make_data.sh            # about 30 minutes on two cores, 1 file set per condition
-python lidar/evaluate.py train   # about 3 minutes
-python lidar/evaluate.py test    # about 4 minutes, writes RESULTS.md
+sh lidar/make_data.sh            # about 12 minutes on two cores, needs about 17 GB of disk
+python lidar/evaluate.py train   # about 10 minutes
+python lidar/evaluate.py test    # about 15 minutes, writes RESULTS.md
 python lidar/picture.py docs/lidar-detection.png
 ```
 

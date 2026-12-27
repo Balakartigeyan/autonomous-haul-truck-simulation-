@@ -1,8 +1,12 @@
-"""Find trucks, people and rocks in one turn of raw LiDAR points.
+"""Find trucks, people, rocks and unknown solid things in raw LiDAR points.
 
-Steps: road crop -> remove ground -> group points -> measure each group -> name it.
+One turn:    road crop -> remove ground -> group points -> measure each group -> name it.
+Three turns: line the turns up with odometry -> average the evidence -> decide.
+Main LiDAR covers the road ahead, the two front corner LiDARs cover its blind ring.
 Nothing here reads the true labels. Units: metres, truck frame (X forward, Y left, Z up).
 """
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
@@ -12,7 +16,9 @@ LIDAR = np.array([5.4, 0.0, 7.4])   # main LiDAR position on the truck
 BUMPER = 6.5                        # front bumper
 STEP = np.radians(360 / 1024)       # angle between beams, both ways (45 deg / 128 is the same)
 HALF_ROAD = 12.8                    # the berm starts at 14 m
-CLASSES = ['other', 'truck', 'person', 'rock']
+CLASSES = ['other', 'truck', 'person', 'rock', 'unknown']
+CORNERS = np.array([[6.3, 3.6, 2.4], [6.3, -3.6, 2.4]])
+CORNER_STEP = np.radians(1.4)       # 180 deg over 128 channels
 
 
 def road_offset(p, road):
@@ -23,14 +29,21 @@ def road_offset(p, road):
     u = d / L[:, None]
     best, side, along = np.full(len(p), 1e9), np.zeros(len(p)), np.zeros(len(p))
     run = np.r_[0, np.cumsum(L)]
+    X, Y = p[:, 0].copy(), p[:, 1].copy()
     for i in range(len(a)):
-        r = p[:, :2] - a[i]
-        t = np.clip(r @ u[i], 0, L[i])
-        q = np.hypot(r[:, 0] - t * u[i, 0], r[:, 1] - t * u[i, 1])
-        m = q < best
+        rx, ry, ux, uy = X - a[i, 0], Y - a[i, 1], u[i, 0], u[i, 1]
+        t = np.clip(rx * ux + ry * uy, 0, L[i])
+        q = np.sqrt((rx - t * ux)**2 + (ry - t * uy)**2)
+        m = np.flatnonzero(q < best)
         best[m], along[m] = q[m], run[i] + t[m]
-        side[m] = (u[i, 0] * r[m, 1] - u[i, 1] * r[m, 0])
+        side[m] = ux * ry[m] - uy * rx[m]
     return np.where(side >= 0, best, -best), along
+
+
+def near_road(p, road):
+    """Quick box around the road. Drops points that could never be on it, before the exact check."""
+    lo, hi = road.min(0) - HALF_ROAD, road.max(0) + HALF_ROAD
+    return p[(p[:, 0] > max(BUMPER, lo[0])) & (p[:, 0] < hi[0]) & (p[:, 1] > lo[1]) & (p[:, 1] < hi[1])]
 
 
 def plane_ground(p):
@@ -50,10 +63,11 @@ def plane_ground(p):
     return keep
 
 
-def lone(p, need=2):
+def lone(p, r=None, need=2):
     """Points with almost no neighbours: usually dust, rain or a stray return."""
-    lim = np.clip(3 * np.linalg.norm(p[:, :3] - LIDAR, axis=1) * STEP, .4, 1.5)
-    d = cKDTree(p[:, :3] * [.35, 1, 1]).query(p[:, :3] * [.35, 1, 1], k=need + 1)[0][:, -1]
+    lim = np.clip(3 * (np.linalg.norm(p[:, :3] - LIDAR, axis=1) * STEP if r is None else r), .4, 1.5)
+    q = p[:, :3] * [.35, 1, 1]
+    d = cKDTree(q, balanced_tree=False, compact_nodes=False).query(q, k=need + 1)[0][:, -1]
     return d > lim
 
 
@@ -70,20 +84,15 @@ def road_ground(p, side, along):
     low = order[(start + (n * .2).astype(int))[ok]]        # 20th percentile height in each cell
     if len(low) < 12:
         return p[:, 2] - np.median(p[:, 2])
-    z, rng, best, r = p[low, 2], np.random.default_rng(0), -1, None
+    z, rng, r = p[low, 2], np.random.default_rng(0), None
     B = A[low][:, :4]                                       # first guess: the gentle surface most cells agree on
-    for _ in range(150):
-        q = rng.choice(len(low), 4, replace=False)
-        try:
-            c = np.linalg.solve(B[q], z[q])
-        except np.linalg.LinAlgError:
-            continue
-        if abs(c[3]) > 14 or abs(c[2]) > 2.5:              # steeper bends than any haul road
-            continue
-        e = z - B @ c
-        k = (np.abs(e) < .25).sum()
-        if k > best:
-            best, r = k, e
+    Q = np.array([rng.choice(len(low), 4, replace=False) for _ in range(150)])
+    Q = Q[np.abs(np.linalg.det(B[Q])) > 1e-12]
+    C = np.linalg.solve(B[Q], z[Q][:, :, None])[:, :, 0]
+    C = C[(np.abs(C[:, 3]) <= 14) & (np.abs(C[:, 2]) <= 2.5)]   # steeper bends than any haul road are left out
+    if len(C):
+        e = z - C @ B.T
+        r = e[np.argmax((np.abs(e) < .25).sum(1))]
     if r is None:
         r = z - np.median(z)
     stiff = np.diag([0, 0, .05, .1, .3, .3, .3, .3])         # keeps the fit calm where there is little data
@@ -97,22 +106,26 @@ def road_ground(p, side, along):
     near = np.abs(h) < .25
     if near.sum() > 50:
         g = p[near]
-        t = cKDTree(g[:, :2])
-        dist, idx = t.query(p[:, :2], k=12, distance_upper_bound=2.5)
+        t = cKDTree(g[:, :2], balanced_tree=False, compact_nodes=False)
+        # the correction is at most 0.2 m, so points at 0 m or lower can never pass the 0.22 m cut: skip them
+        high = np.flatnonzero(h > .0)
+        idx = t.query(p[high, :2], k=12, distance_upper_bound=2.5)[1]
         pad = np.r_[h[near], np.nan]
         v = np.sort(pad[np.minimum(idx, near.sum())], 1)       # missing neighbours sort to the end
         k = np.isfinite(v).sum(1)
-        loc = np.where(k > 0, v[np.arange(len(v)), np.maximum(k - 1, 0) // 2], np.nan)
-        h = h - np.where(np.isfinite(loc), np.clip(loc, -.2, .2), 0)
+        loc = np.where(k > 0, v[np.arange(len(v)), np.maximum(k - 1, 0) // 2], 0)
+        h = h.copy()
+        h[high] -= np.clip(loc, -.2, .2)
     return h
 
 
-def group(p, scale=2.6):
+def group(p, scale=2.6, gap=None):
     """Join points whose gap is small for their distance. Far beams are further apart, so the limit grows."""
     if not len(p):
         return np.zeros(0, int)
-    r = np.linalg.norm(p[:, :3] - LIDAR, axis=1)
-    lim = np.clip(scale * r * STEP, .35, 1.0)
+    if gap is None:
+        gap = np.linalg.norm(p[:, :3] - LIDAR, axis=1) * STEP
+    lim = np.clip(scale * gap, .35, 1.0)
     q = p[:, :3] * [1, 1, .6]                               # allow taller gaps: missing channels
     pair = cKDTree(q).query_pairs(1.0, output_type='ndarray')
     if len(pair):
@@ -122,15 +135,15 @@ def group(p, scale=2.6):
     return connected_components(g, directed=False)[1]
 
 
-def measure(c, h, side):
+def measure(c, h, side, origin=LIDAR, step=STEP):
     """Numbers that describe one group. All are independent of where on the road it stands."""
     xy = c[:, :2] - c[:, :2].mean(0)
     w, v = np.linalg.eigh(xy.T @ xy / len(c) + 1e-6 * np.eye(2))
     e = xy @ v
     long, short = np.ptp(e[:, 1]), np.ptp(e[:, 0])
-    r = np.linalg.norm(c[:, :3].mean(0) - LIDAR)
+    r = np.linalg.norm(c[:, :3].mean(0) - origin)
     top, low = h.max(), h.min()
-    fill = len(c) / max(1., (max(long, .1) / (r * STEP) + 1) * (max(top - low, .1) / (r * STEP) + 1))
+    fill = len(c) / max(1., (max(long, .1) / (r * step) + 1) * (max(top - low, .1) / (r * step) + 1))
     chan, col = len(np.unique(c[:, 3])), len(np.unique(c[:, 4]))
     third = np.histogram(h, 3, (low, top + 1e-3))[0] / len(c)
     up = h > low + .5 * (top - low)
@@ -142,7 +155,8 @@ def measure(c, h, side):
 NAMES = 'points points_at_30m distance long short top low height slim round fill channels columns tall_ratio low_third mid_third top_third height_sd top_width sd_short sd_long side'.split()
 
 
-def candidates(p, road, method='road', scale=2.6, cut=.22):
+def candidates(p, road, method='road', scale=2.6, cut=.22, keep_points=False):
+    p = near_road(p, road)
     side, along = road_offset(p, road)
     m = (np.abs(side) < HALF_ROAD) & (p[:, 0] > BUMPER) & (along > .1) & (along < 114)
     p, side, along = p[m], side[m], along[m]
@@ -163,7 +177,7 @@ def candidates(p, road, method='road', scale=2.6, cut=.22):
             continue
         c = p[idx]
         lo, hi = c[:, :3].min(0), c[:, :3].max(0)
-        out.append({'x': (lo[0] + hi[0]) / 2, 'y': (lo[1] + hi[1]) / 2, 'lo': lo, 'hi': hi, 'n': len(idx), 'f': measure(c, h[idx], side[idx].mean())})
+        out.append({'x': (lo[0] + hi[0]) / 2, 'y': (lo[1] + hi[1]) / 2, 'lo': lo, 'hi': hi, 'n': len(idx), 'f': measure(c, h[idx], side[idx].mean()), **({'c': c} if keep_points else {})})
     return out
 
 
@@ -201,7 +215,7 @@ def join_trucks(ds, gap=1.5, longest=15):
 
 
 class Detector:
-    """People are the costly miss, so a group is called a person at a lower probability than the other classes."""
+    """FIRST VERSION, kept for comparison: main LiDAR only, one turn, no "unknown". People are the costly miss, so a group is called a person at a lower probability than the other classes."""
 
     def __init__(self, model=None, person=.35, keep=.5):
         self.model, self.person, self.keep = model, person, keep
@@ -222,6 +236,147 @@ class Detector:
                 continue
             out.append({**c, 'cls': CLASSES[k], 'p': float(q[k]), 'obstacle': float(1 - q[0])})
         return join_trucks(out)
+
+
+def through(c, image):
+    """Share of beams inside the outline of a group that pass and hit something further on.
+    A solid object stops them. A dust cloud lets most of them through."""
+    r0, r1, c0, c1 = int(c[:, 3].min()), int(c[:, 3].max()), int(c[:, 4].min()), int(c[:, 4].max())
+    b = image[r0:r1 + 1, c0:c1 + 1]
+    far = np.linalg.norm(c[:, :3] - LIDAR, axis=1).max() + 1
+    return float((b > far).sum() / b.size)
+
+
+def far_groups(p, road):
+    """Groups from the main LiDAR, with the see-through measure added."""
+    q = p[p[:, 5] == 0]
+    image = np.zeros((128, 342))
+    image[q[:, 3].astype(int), q[:, 4].astype(int)] = np.linalg.norm(q[:, :3] - LIDAR, axis=1)
+    out = candidates(q, road, keep_points=True)
+    for c in out:
+        t = through(c.pop('c'), image)
+        c['f'] = c['f'] + [t, t * c['f'][NAMES.index('fill')]]
+        c['near'] = False
+    return out
+
+
+def near_groups(p, road, reach=20):
+    """Groups from the two front corner LiDARs, up to 20 m ahead of the bumper."""
+    q = near_road(p[(p[:, 5] > 0) & (np.hypot(p[:, 0], p[:, 1]) < BUMPER + reach)], road)
+    side, along = road_offset(q, road)
+    m = (np.abs(side) < HALF_ROAD) & (q[:, 0] > BUMPER + .3) & (np.hypot(q[:, 0], q[:, 1]) < BUMPER + reach) & (along > .1)
+    q, side, along = q[m], side[m], along[m]
+    if len(q) < 30:
+        return []
+    r = np.linalg.norm(q[:, :3] - CORNERS[q[:, 5].astype(int) - 1], axis=1)
+    k = ~lone(q, r * CORNER_STEP)
+    q, side, along, r = q[k], side[k], along[k], r[k]
+    if len(q) < 30:
+        return []
+    h = road_ground(q, side, along)
+    m = (h > .22) & (h < 9)
+    q, side, h, r = q[m], side[m], h[m], r[m]
+    lab, out = group(q, 1.8, r * CORNER_STEP), []
+    order = np.argsort(lab, kind='stable')
+    for idx in np.split(order, np.flatnonzero(np.diff(lab[order])) + 1) if len(order) else []:
+        if len(idx) < 4:
+            continue
+        c = q[idx]
+        s = np.bincount(c[:, 5].astype(int)).argmax() - 1
+        lo, hi = c[:, :3].min(0), c[:, :3].max(0)
+        f = measure(c, h[idx], side[idx].mean(), CORNERS[s], CORNER_STEP)
+        out.append({'x': (lo[0] + hi[0]) / 2, 'y': (lo[1] + hi[1]) / 2, 'lo': lo, 'hi': hi, 'n': len(idx), 'f': f + [len(np.unique(c[:, 5])), 0], 'near': True})
+    return out
+
+
+def shift(d, move):
+    """Move a group from the last turn into the present truck frame."""
+    dx, dy, da = move
+    c, s = np.cos(da), np.sin(da)
+    ox, oy = d['x'], d['y']
+    x, y = (ox - dx) * c + (oy - dy) * s, -(ox - dx) * s + (oy - dy) * c
+    add = np.array([x - ox, y - oy, 0])
+    return {**d, 'x': x, 'y': y, 'lo': d['lo'] + add, 'hi': d['hi'] + add}
+
+
+def apart(a, b):
+    g = np.maximum(0, np.maximum(a['lo'], b['lo']) - np.minimum(a['hi'], b['hi']))[:2]
+    return float(np.hypot(*g))
+
+
+def forest_vote(model, X):
+    """Same answer as model.predict_proba, without its overhead for every tree."""
+    X = np.asarray(X, np.float32)
+    return sum(t.tree_.predict(X) for t in model.estimators_) / len(model.estimators_)
+
+
+SIDE = ThreadPoolExecutor(1)
+
+
+class Tracker:
+    """Decides from three turns. Evidence is averaged, so one lucky or unlucky turn cannot decide alone."""
+
+    def __init__(self, far, near, person=.4, keep=.5, name=.5):
+        self.far, self.near, self.person, self.keep, self.name = far, near, person, keep, name
+
+    def groups(self, p, road):
+        near = SIDE.submit(near_groups, p, road)            # corner LiDARs on a second core
+        out = far_groups(p, road)
+        out += near.result()
+        for near, model in ((False, self.far), (True, self.near)):
+            g = [c for c in out if c['near'] == near]
+            if g:
+                for c, q in zip(g, forest_vote(model, [c['f'] for c in g])):
+                    c['q'] = q
+        return out
+
+    def join(self, turns):
+        """turns: list of (groups, move). Returns tracks with one probability row per turn."""
+        tracks = []
+        none = np.array([1., 0, 0, 0, 0])
+        for i, (gs, move) in enumerate(turns):
+            for t in tracks:
+                t['g'] = shift(t['g'], move)
+            free = list(tracks)
+            for g in sorted(gs, key=lambda g: -g['n']):
+                near = [(np.hypot(g['x'] - t['g']['x'], g['y'] - t['g']['y']), k) for k, t in enumerate(free) if t['g']['near'] == g['near'] and (np.hypot(g['x'] - t['g']['x'], g['y'] - t['g']['y']) < .7 or apart(g, t['g']) < .15)]
+                if near:
+                    t = free.pop(min(near)[1])
+                    t['g'] = g
+                    t['p'].append(g['q'])
+                else:
+                    tracks.append({'g': g, 'p': [none] * i + [g['q']]})
+            for t in tracks:
+                if len(t['p']) < i + 1:
+                    t['p'].append(none)
+        return tracks
+
+    def decide(self, tracks):
+        out = []
+        for t in tracks:
+            q = np.mean(t['p'], 0)
+            real = 1 - q[0]
+            if q[2] >= self.person:
+                k = 2
+            elif real >= self.keep:
+                k = 1 + int(np.argmax(q[1:]))
+                if q[k] < self.name * real:                # solid, but not clearly one thing
+                    k = 4
+            else:
+                continue
+            g = t['g']
+            out.append({'x': g['x'], 'y': g['y'], 'lo': g['lo'], 'hi': g['hi'], 'n': g['n'], 'near': g['near'], 'cls': CLASSES[k], 'p': float(q[k]), 'obstacle': float(real)})
+        far = join_trucks([d for d in out if not d['near']])
+        for d in join_trucks([d for d in out if d['near']]):   # the same object seen by both: keep one, a person wins
+            same = [f for f in far if apart(d, f) < .5]
+            if not same:
+                far.append(d)
+            elif d['cls'] == 'person' and all(f['cls'] in ('unknown', 'rock') for f in same):
+                same[0]['cls'] = 'person'
+        return far
+
+    def __call__(self, turns):
+        return self.decide(self.join([(self.groups(p, road), move) for p, road, move in turns]))
 
 
 def window_check(p, road, columns=341, sector=16):
