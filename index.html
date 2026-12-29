@@ -57,7 +57,7 @@ canvas.p{width:100%;display:block;border-radius:10px;background:#1b0b08}
 <div class="kp"><div><b id="kG" style="color:var(--gps)">–</b><span id="kGs">raw GPS error</span></div><div><b id="kE" style="color:var(--truck)">–</b><span>truck’s own error after fusing</span></div><div><b id="kT">0 t</b><span id="kC">ore moved, 0 contacts</span></div></div>
 <div class="two">
 <div><h3 style="color:var(--lidar)">LiDAR, <span id="lr">90</span> m</h3><canvas class="p" id="cL" height="170" role="img" aria-label="Top-down LiDAR points around the truck"></canvas><p class="cap" id="capL"></p></div>
-<div><h3 style="color:var(--sonar)">Sonar, 6 m</h3><canvas class="p" id="cS" height="170" role="img" aria-label="Sonar distances around the truck"></canvas><p class="cap" id="capS"></p></div></div>
+<div><h3 style="color:var(--sonar)">Sonar, 6 and 10 m</h3><canvas class="p" id="cS" height="170" role="img" aria-label="Sonar distances around the truck"></canvas><p class="cap" id="capS"></p></div></div>
 <h3>Position error, last 40 seconds</h3><canvas class="p" id="cE" height="110" role="img" aria-label="GPS error compared with fused position error"></canvas>
 <p class="cap" style="margin-bottom:16px">Mode: <b id="mode"></b></p>
 <h3>Truck log</h3><ul id="log"></ul>
@@ -102,6 +102,13 @@ ol{list-style:none;margin:0 0 18px;padding:0}ol li{padding:10px 0;border-top:1px
 <li><b>Animal</b>Stops at once and carries on when the road is clear. Anything it cannot identify is treated as a person.</li>
 <li><b>Mud, rain and dust together</b>Slows, then parks on the next flat place and waits.</li></ol>
 <p class="cap" style="font-size:15px">Try each one in the Alarms tab. No system can promise to stop every time, so real mines keep people out of the driverless zone first.</p>
+<h2>How accurate is it?</h2>
+<p>There is no single percentage. Each part was measured on its own, inside the simulation.</p>
+<ol><li><b>Truck position: 0.19 m average error</b>In dry weather, from raw GPS that is 3 m wrong. In heavy dust it is 0.40 m.</li>
+<li><b>People found by LiDAR: 299 of 300</b>Dry road, 13 to 30 m ahead. The weakest case is fog at 3 to 13 m: 76%.</li>
+<li><b>Sonar distance: within 5 cm</b>All 10 units. Every vehicle passing within 9.5 m was seen.</li>
+<li><b>Stops for a sudden crossing: 79%</b>Dry road, 5 to 40 m ahead. Very close, no truck can stop in time.</li></ol>
+<p class="cap" style="font-size:15px">Noise, dust and grip are estimates, and nothing has been checked against a real mine. Real results would be worse.</p>
 <h2>What is simplified</h2>
 <p class="cap" style="font-size:15px">The mine is imaginary. The truck steers only from its own estimated position and sensor readings, and never sees the true position. But the simulator tells it which object each laser hit belongs to; a real truck must work that out. LiDAR view angles and dark-target ranges, sonar range and radar view follow published datasheets. To suit a phone it draws 16 of the LiDAR’s beams and caps LiDAR at 140 m and radar at 150 m. Noise and road grip values are teaching values.</p>
 </div>
