@@ -87,7 +87,7 @@ const Sim = (() => {
 
   const reset = () => {
     S.t = 0; S.rocks = []; S.cars = []; S.tracks.clear(); S.log = []; S.hist = []; S.contacts = S.tonnes = S.slides = 0; S.wasSlide = false; S.dock = null; S.nextRock = 25; S.gpsFix = null; S.dummies = []; S.alarms = []; S.hold = null; S.fault = null; S.horn = -99; S.hits = []; S.tested = 0; S.thermalSeen = 0; ego.spring = 0;
-    Object.assign(ego, { s: SHOVEL - 95, d: LANE, v: 0, w: 0, steer: 0, commit: 0, load: 0, bed: 0, phase: "toShovel", timer: 0, trips: 0, stuck: 0, back: 0 }); gps.next = sonNext = radNext = spotNext = gps.bx = gps.bz = 0; S.bermT = null; for (const k in S) if (/^c(Rock|HT|Water|Survey|Grader|Dozer|Fuel)/.test(k)) delete S[k];
+    Object.assign(ego, { s: SHOVEL - 95, d: LANE, v: 0, w: 0, steer: 0, commit: 0, load: 0, bed: 0, phase: "toShovel", timer: 0, trips: 0, stuck: 0, back: 0 }); for (const u of UNITS) u.next = 0; gps.next = radNext = spotNext = gps.bx = gps.bz = 0; S.bermT = null; for (const k in S) if (/^c(Rock|HT|Water|Survey|Grader|Dozer|Fuel)/.test(k)) delete S[k];
     const p = pos(ego.s, LANE); Object.assign(ego, { s: (ego.s+N)%N, x: p.x, z: p.z, y: p.y, a: p.a, g: p.g });
     W.phase = W.until = 0; weather(0, true); Object.assign(est, { x: p.x, z: p.z, a: p.a, y: p.y, Py: 1, s: ego.s, d: LANE, P: [[1,0,0],[0,1,0],[0,0,.01]] });
     fitTraffic(); log('HT-01 online. No operator on board.');
@@ -304,16 +304,17 @@ const Sim = (() => {
   };
   const key0 = f => f.key;
 
-  // ---------- sonar: 10 ultrasonic units at bumper height, 0.35 to 6 m each ----------
-  const RANGE = 6, DEAD = .35, UNITS = [['Front left',6.5,2.6,18],['Front',6.5,0,0],['Front right',6.5,-2.6,-18],['Left front',3.5,3.75,90],['Left rear',-3.5,3.75,90],['Right front',3.5,-3.75,-90],['Right rear',-3.5,-3.75,-90],['Rear left',-6.5,2.6,165],['Rear',-6.5,0,180],['Rear right',-6.5,-2.6,195]].map(([name,f,l,b]) => ({ name, f, l, b: b*Math.PI/180, r: RANGE, hit: false }));
-  S.sonar = UNITS; let sonNext = 0;
+  // ---------- sonar: 10 ultrasonic units at bumper height ----------
+  // Front and rear: 0.35 to 6 m, 10 readings a second. Sides: 0.8 to 10 m, 3 a second, because vehicles in the next lane pass 5 to 8 m away
+  const RANGE = 6, DEAD = .35, UNITS = [['Front left',6.5,2.6,18],['Front',6.5,0,0],['Front right',6.5,-2.6,-18],['Left front',3.5,3.75,90],['Left rear',-3.5,3.75,90],['Right front',3.5,-3.75,-90],['Right rear',-3.5,-3.75,-90],['Rear left',-6.5,2.6,165],['Rear',-6.5,0,180],['Rear right',-6.5,-2.6,195]].map(([name,f,l,b]) => ({ name, f, l, b: b*Math.PI/180, side: Math.abs(b) === 90, max: Math.abs(b) === 90 ? 10 : RANGE, dead: Math.abs(b) === 90 ? .8 : DEAD, every: Math.abs(b) === 90 ? .3 : .1, next: 0, r: Math.abs(b) === 90 ? 10 : RANGE, hit: false }));
+  S.sonar = UNITS;
   const sonar = () => {
-    if (S.t < sonNext) return; sonNext = S.t + .1; const sa = Math.sin(ego.a), ca = Math.cos(ego.a), objs = [...S.cars, ...S.rocks, ...S.dummies].filter(o => Math.hypot(o.x-ego.x, o.z-ego.z) < 28);
-    for (const u of UNITS) { u.r = RANGE; u.hit = false; if (!set.sonar) continue; let ob = null; const x = ego.x+sa*u.f+ca*u.l, z = ego.z+ca*u.f-sa*u.l, y0 = ego.y + ego.g*u.f;
+    const sa = Math.sin(ego.a), ca = Math.cos(ego.a), objs = [...S.cars, ...S.rocks, ...S.dummies].filter(o => Math.hypot(o.x-ego.x, o.z-ego.z) < 28);
+    for (const u of UNITS) { if (S.t < u.next && set.sonar) continue; u.next = S.t+u.every-.01; u.r = u.max; u.hit = u.obj = false; if (!set.sonar) continue; let ob = null; const x = ego.x+sa*u.f+ca*u.l, z = ego.z+ca*u.f-sa*u.l, y0 = ego.y + ego.g*u.f;
       for (let k = -2; k <= 2; k++) { const b = ego.a+u.b+k*.13, dx = Math.sin(b), dz = Math.cos(b);
         for (const o of objs) { const t = hitBox({ ...o, y: o.y-3, h: o.h+3 }, x, y0+.8, z, dx, 0, dz); if (t < u.r) { u.r = t; ob = o; u.hit = true; } }
         for (let t = .5; t < u.r; t += .5) { const sl = ego.g*Math.cos(b-ego.a); if (ground(x+dx*t, z+dz*t) > y0 + .9 + sl*t) { u.r = t; ob = null; u.hit = true; break; } } }
-      if (u.hit) u.r = Math.max(DEAD, u.r + (.02+.08*W.rain)*gauss()); u.obj = !!ob;
+      if (u.hit) u.r = Math.max(u.dead, u.r + (.02+.08*W.rain)*gauss()); u.obj = !!ob;
       if (ob) { const k = S.tracks.get(ob.name); if (!k || S.t - k.last > .35) seeTrack(ob, 'Sonar'); } }
     if (set.sonar && !set.lidar) { const l = UNITS.filter(u => u.name.startsWith('Left') && u.hit && !u.obj); if (l.length === 2) lateral(HALF + .9 - (l[0].r + l[1].r)/2 - ego.hw, .5); }
   };
@@ -437,5 +438,5 @@ const Sim = (() => {
   const dropRock = (ahead = 45) => { let s = (ego.s+ahead)%N; if ([SHOVEL, CRUSHER, ...CROSS].some(c => Math.abs(dS(c, s)) < 26)) s = (s+52)%N; if (S.cars.some(c => c.dir && Math.abs(dS(c.s, s)) < 16) || S.rocks.length > 3 || S.rocks.some(r => Math.abs(dS(r.s, s)) < 24)) return false;
     const w = .8+Math.random()*.9, d = 4+Math.random()*5, p = pos(s, d); S.rocks.push({ name: 'Rock '+(++rockN), rock: true, s, d, x: p.x, y: p.y, z: p.z, a: p.a, hl: w, hw: w, h: w*1.1, t0: S.t }); return true; };
   reset();
-  return { S, L, step, reset, dropRock, cross, skyAt, breakdown, advance, can, FAULTS, FLOW, BODY, tarpRed, road, N, at, pos, dS, terrain, ground, base, gapAt, posts, structures, SHOVEL, CRUSHER, CROSS, HALF, LANE, SONAR_RANGE: RANGE, SONAR_DEAD: DEAD, LIDARS, SENS, CORNERS, blind, noise, smooth, clamp, lerp };
+  return { S, L, step, reset, dropRock, cross, skyAt, pingSonar: () => { for (const u of UNITS) u.next = 0; sonar(); }, breakdown, advance, can, FAULTS, FLOW, BODY, tarpRed, road, N, at, pos, dS, terrain, ground, base, gapAt, posts, structures, SHOVEL, CRUSHER, CROSS, HALF, LANE, SONAR_RANGE: RANGE, SONAR_DEAD: DEAD, LIDARS, SENS, CORNERS, blind, noise, smooth, clamp, lerp };
 })();

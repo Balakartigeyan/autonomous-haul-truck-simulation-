@@ -189,7 +189,7 @@ Each dummy figure comes from 150 trials (300 for the combined weather), so it ca
 - LiDAR hit rates come from the [raw-point detector](../lidar/README.md). Radar and thermal detection ranges and chances are assumptions, not datasheet values.
 - Controller reaction times and repair times are fixed and much shorter than real ones.
 - Other machines always stop correctly for a dummy.
-- Rare contacts with other vehicles are still possible. The latest driving tests had 2 contacts with LiDAR working, and the 240 breakdown tests had no contacts.
+- Rare contacts with other vehicles are still possible. The latest driving tests had 1 contact with LiDAR working, and the 240 breakdown tests had no contacts.
 - This is a learning tool. It is not evidence that a real system is safe.
 
 ## Sources

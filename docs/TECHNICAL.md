@@ -673,7 +673,7 @@ What it is **not** told: its true ground position and heading. Those are used on
 
 | Weakness | Effect |
 |---|---|
-| Rare contacts | 2 contacts in the latest driving tests with LiDAR on, and 0 in 240 breakdowns |
+| Rare contacts | 1 contact in the latest driving tests with LiDAR on, and 0 in 240 breakdowns |
 | Dense code style | Quick to load, but harder to read. Long functions such as `step` should be split |
 | Fixed numbers inside functions | Tuning means searching for them. A settings block would help |
 | Random numbers cannot be repeated | A rare failure cannot be replayed exactly. A seeded generator would fix this |
