@@ -35,6 +35,7 @@ All results are from simulation. None of them is evidence that a real system is 
 - [Protecting the sensors](#protecting-the-sensors)
 - [Obstacle and collision avoidance](#obstacle-and-collision-avoidance)
 - [Control room, breakdowns and crossings](#control-room-breakdowns-and-crossings)
+- [How accurate is it](#how-accurate-is-it)
 - [Test results](#test-results)
 - [Limits](#limits)
 - [Roadmap](#roadmap)
@@ -196,9 +197,9 @@ The simulator works out how much sky each antenna can see past the pit walls. Hi
 
 | Sky view | GPS error | Fixes lost | Truck's own error | GPS height error | Truck's own height error | Heading error |
 |---|---|---|---|---|---|---|
-| Under 86% | 4.3 m | 0% | 0.29 m | 4.2 m | 0.19 m | 0.15° |
-| Between | 3.7 m | 0% | 0.18 m | 3.8 m | 0.17 m | 0.13° |
-| Over 95% | 1.5 m | 0% | 0.16 m | 1.5 m | 0.22 m | 0.12° |
+| Under 86% | 4.2 m | 0% | 0.27 m | 4.1 m | 0.16 m | 0.14° |
+| Between | 3.8 m | 0% | 0.18 m | 3.8 m | 0.17 m | 0.13° |
+| Over 95% | 1.5 m | 0% | 0.17 m | 1.5 m | 0.21 m | 0.12° |
 
 The truck's own position stays steady because LiDAR measures the berms. How strongly hidden sky affects GPS is an assumption.
 
@@ -301,6 +302,39 @@ This section is practical design guidance. Adapt it to the site and the device m
 People and animals are test dummies. In a hard test, where a dummy steps out 5 to 40 m ahead and freezes, the truck stopped in time in **79%** of trials on a dry road and **98%** in mud, rain and dust together. It does better in bad weather only because it drives more slowly. Beyond 20 m it nearly always stops. Under 10 m on a dry road it usually cannot. The LiDAR in this test sees people only as often as the [raw-point detector](lidar/README.md) really did.
 
 These are simulator figures, not real-world probabilities. See the [operations guide](docs/OPERATIONS.md) for the full tables, the published evidence and the limits.
+
+## How accurate is it
+
+There is **no single accuracy percentage** for the whole simulator. Each part was measured on its own, and the parts are not equally proven.
+
+**Level 1. Checked against published figures**
+
+| Part | Model | Published |
+|---|---|---|
+| Loaded weight, Cat 793 case study | 404,079 kg | [404,000 kg](https://www.cat.com/en_ID/products/new/equipment/off-highway-trucks/mining-trucks/116620.html) |
+| Speed on a 10% ramp | 12.2 km/h, assuming 2% rolling resistance | [11.7 to 12.9 km/h](https://www.zeppelin.cz/fileadmin/helios_files/JPG/ToM/OHT/793/793_AEHQ8437-01_Product_Brochure_2024.pdf) |
+
+**Level 2. Measured against the simulator's own truth**
+
+| Part | Accuracy | Condition | Test |
+|---|---|---|---|
+| Truck position | 0.19 m mean error, 0.6 m at worst | Dry, raw GPS error 3 m | `test/drive.js` |
+| Truck position | 0.40 m mean error, 3.2 m at worst | Heavy dust | `test/drive.js` |
+| Heading | 0.12° to 0.14° mean error | Dry | `test/gps.js` |
+| Height | 0.16 to 0.21 m mean error | Dry | `test/gps.js` |
+| Sonar distance | Within 0.05 m | All 10 units, test target | `test/sonar.js` |
+| Vehicles passing within 9.5 m | 271 of 271 seen by the side sonar | 3 hours of traffic | `test/sonar.js` |
+| People found by LiDAR | 299 of 300 | Dry, 13 to 30 m ahead | `lidar/evaluate.py` |
+| People found by LiDAR | 174 of 176 | Heavy dust, 13 to 30 m ahead | `lidar/evaluate.py` |
+| People found by LiDAR | 76% | **Fog, 3 to 13 m ahead: the weakest case** | `lidar/evaluate.py` |
+| Stops in time for a sudden crossing | 79% | Dry, 5 to 40 m ahead | `test/crossing.js` |
+
+**Level 3. Not checked against a real mine**
+
+- Sensor noise, dust, grip, how pit walls disturb GPS, alarm limits and repair times are engineering estimates.
+- No real LiDAR recording or truck log has been used. Real results would be worse.
+
+So the simulator is good for learning, comparing ideas and finding design mistakes. It is not proof that a real truck is safe.
 
 ## Test results
 
