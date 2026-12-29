@@ -282,16 +282,24 @@ Real radar measures speed directly. Here, radar speed still comes from the chang
 
 ## 10. Sonar
 
-Ten units at bumper height, each reaching from 0.35 to 6 m. Each cone is five rays spread over about 30°, and the shortest one is reported.
+Ten units at bumper height. Each cone is five rays spread over about 30°, and the shortest one is reported.
+
+| Units | Range | Readings a second |
+|---|---|---|
+| Front 3, rear 3 | 0.35 to 6 m | 10 |
+| Sides 4 | 0.8 to 10 m | About 3 |
+
+The sides reach further because vehicles in the next lane mostly pass 6 to 8 m away.
 
 | Situation | How sonar is used |
 |---|---|
 | Object close ahead | Emergency brake from the front centre unit |
 | Reversing | Stops if something is within 4 m behind |
 | LiDAR blind ring | Adds or refreshes a track |
+| Vehicle passing beside | Shown on the panel and adds a track. It does not steer or brake the truck |
 | LiDAR off | The two left units measure distance to the berm |
 
-The Wiring tab shows the 4–20 mA signal:
+The Wiring tab shows the 4–20 mA signal of the front centre unit:
 
 $$mA = 4 + 16 \times \frac{distance - 0.35}{5.65}$$
 
